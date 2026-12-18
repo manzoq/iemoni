@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ v1.4</title>
+  <title>イエモニ v1.5</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -143,7 +143,7 @@
 </head>
 <body>
 
-  <div class="ver-badge">イエモニ v1.4</div>
+  <div class="ver-badge">イエモニ v1.5</div>
 
   <div class="card">
     <h1>🔊 イエモニ</h1>
@@ -180,9 +180,17 @@
     <!-- 視聴（受信） -->
     <div id="listenView" class="hidden">
       <div id="listenStatus" class="status">待機中</div>
+
+      <div class="meter-wrap">
+        <div id="listenMeterBar" class="meter-bar"></div>
+      </div>
+      <div class="meter-val" style="justify-content: flex-end;">
+        <span>受信音量: <span id="listenVolVal">0</span>%</span>
+      </div>
+
       <button id="listenBtn" class="btn-test">ライブ音声を聞く</button>
       <audio id="remoteAudio" autoplay playsinline controls style="width:100%; margin-top:10px;"></audio>
-      <div class="note">※モニターと同じ「合言葉」を入力してボタンを押すと、マイク音声がリアルタイムで流れます。</div>
+      <div class="note">※モニターと同じ「合言葉」を入力してボタンを押すと、マイク音声と音量メーターがリアルタイムで動きます。</div>
     </div>
   </div>
 
@@ -324,6 +332,7 @@
     let isRunning = false;
     let audioCtx, analyser, stream, intervalId, keepAliveId, wakeLock = null;
     let hostPeer = null, listenerPeer = null, currentCall = null, dummyAudioCtx = null;
+    let remoteAudioCtx = null, remoteMeterIntervalId = null;
     let reconnectTimer = null;
     let aboveSince = null, lastNotified = 0;
     let burstHits = [];
@@ -337,6 +346,8 @@
     const historyEl = document.getElementById('history');
     const listenStatus = document.getElementById('listenStatus');
     const listenBtn = document.getElementById('listenBtn');
+    const listenMeterBar = document.getElementById('listenMeterBar');
+    const listenVolVal = document.getElementById('listenVolVal');
     const remoteAudio = document.getElementById('remoteAudio');
 
     function getTimeStr() {
@@ -587,8 +598,45 @@
       return dest.stream;
     }
 
+    // 視聴側オーディオメーター開始
+    function startRemoteMeter(remoteStream) {
+      stopRemoteMeter();
+      try {
+        remoteAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const source = remoteAudioCtx.createMediaStreamSource(remoteStream);
+        const rAnalyser = remoteAudioCtx.createAnalyser();
+        rAnalyser.fftSize = 256;
+        source.connect(rAnalyser);
+
+        const dataArray = new Uint8Array(rAnalyser.frequencyBinCount);
+        remoteMeterIntervalId = setInterval(() => {
+          rAnalyser.getByteTimeDomainData(dataArray);
+          let maxDiff = 0;
+          for (let i = 0; i < dataArray.length; i++) {
+            const diff = Math.abs(dataArray[i] - 128) / 128;
+            if (diff > maxDiff) maxDiff = diff;
+          }
+          const boosted = Math.sqrt(Math.min(1, maxDiff));
+          const volPercent = Math.min(100, Math.round(boosted * 100));
+          listenMeterBar.style.width = volPercent + '%';
+          listenVolVal.textContent = volPercent;
+        }, 100);
+      } catch (e) {
+        console.error('視聴メーターエラー:', e);
+      }
+    }
+
+    // 視聴側オーディオメーター停止
+    function stopRemoteMeter() {
+      if (remoteMeterIntervalId) { clearInterval(remoteMeterIntervalId); remoteMeterIntervalId = null; }
+      if (remoteAudioCtx) { remoteAudioCtx.close(); remoteAudioCtx = null; }
+      listenMeterBar.style.width = '0%';
+      listenVolVal.textContent = '0';
+    }
+
     // 視聴停止処理
     function stopListening(statusText = '待機中', isError = false) {
+      stopRemoteMeter();
       if (currentCall) { currentCall.close(); currentCall = null; }
       if (listenerPeer) { listenerPeer.destroy(); listenerPeer = null; }
       if (dummyAudioCtx) { dummyAudioCtx.close(); dummyAudioCtx = null; }
@@ -627,6 +675,7 @@
           currentCall.on('stream', (remoteStream) => {
             remoteAudio.srcObject = remoteStream;
             remoteAudio.play().catch(() => {});
+            startRemoteMeter(remoteStream);
             listenStatus.textContent = '受信中（ライブ音声）';
             listenStatus.classList.add('listening');
             listenBtn.textContent = '視聴を停止する';
