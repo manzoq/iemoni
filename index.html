@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ</title>
+  <title>イエモニ v1.1</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -15,6 +15,12 @@
       display: flex;
       flex-direction: column;
       align-items: center;
+    }
+    .ver-badge {
+      font-size: 0.75rem;
+      color: #888;
+      margin-bottom: 8px;
+      letter-spacing: 0.05em;
     }
     .card {
       background: #1e1e1e;
@@ -118,6 +124,8 @@
 </head>
 <body>
 
+  <div class="ver-badge">イエモニ v1.1</div>
+
   <div class="card">
     <h1>🔊 イエモニ</h1>
 
@@ -158,6 +166,9 @@
   <!-- 検知オプション（家A用） -->
   <div id="optionsCard" class="card">
     <h2 style="font-size:1rem; margin:0 0 8px;">検知オプション</h2>
+    <label class="range-label">マイク感度（ブースト） <span id="gainLabel">3.0倍</span></label>
+    <input type="range" id="micGain" min="1.0" max="10.0" step="0.5" value="3.0">
+
     <label class="range-label">音量しきい値 <span id="thLabel">40%</span></label>
     <input type="range" id="threshold" min="5" max="95" value="40">
 
@@ -219,20 +230,41 @@
     tabListen.onclick = () => switchTab('listen');
     if (params.get('mode') === 'listen') switchTab('listen');
 
-    // スライダー表示更新
+    // スライダー復元・表示更新
+    const gainInput = document.getElementById('micGain');
     const thInput = document.getElementById('threshold');
     const durInput = document.getElementById('duration');
     const coolInput = document.getElementById('cooldown');
     const thresholdLine = document.getElementById('thresholdLine');
+
+    if (localStorage.getItem('iemoni_gain')) gainInput.value = localStorage.getItem('iemoni_gain');
+    if (localStorage.getItem('iemoni_th')) thInput.value = localStorage.getItem('iemoni_th');
+    if (localStorage.getItem('iemoni_dur')) durInput.value = localStorage.getItem('iemoni_dur');
+    if (localStorage.getItem('iemoni_cool')) coolInput.value = localStorage.getItem('iemoni_cool');
+
+    let gainNode = null;
+
     const updateLabels = () => {
+      document.getElementById('gainLabel').textContent = Number(gainInput.value).toFixed(1) + '倍';
       document.getElementById('thLabel').textContent = thInput.value + '%';
       thresholdLine.style.left = thInput.value + '%';
       document.getElementById('durLabel').textContent = durInput.value + '秒';
       document.getElementById('coolLabel').textContent = coolInput.value + '秒';
+
+      localStorage.setItem('iemoni_gain', gainInput.value);
+      localStorage.setItem('iemoni_th', thInput.value);
+      localStorage.setItem('iemoni_dur', durInput.value);
+      localStorage.setItem('iemoni_cool', coolInput.value);
+
+      if (gainNode) {
+        gainNode.gain.value = Number(gainInput.value);
+      }
     };
+    gainInput.oninput = updateLabels;
     thInput.oninput = updateLabels;
     durInput.oninput = updateLabels;
     coolInput.oninput = updateLabels;
+    updateLabels();
 
     // 変数
     let isRunning = false;
@@ -305,12 +337,23 @@
         const room = roomInput.value.trim();
         if (!room) { alert('合言葉を入力してください'); return; }
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          // 自動ノイズ抑制・AGCをオフにして小さな音も拾いやすくする
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false
+            }
+          });
           audioCtx = new (window.AudioContext || window.webkitAudioContext)();
           const source = audioCtx.createMediaStreamSource(stream);
+          gainNode = audioCtx.createGain();
+          gainNode.gain.value = Number(gainInput.value);
           analyser = audioCtx.createAnalyser();
           analyser.fftSize = 256;
-          source.connect(analyser);
+
+          source.connect(gainNode);
+          gainNode.connect(analyser);
 
           await requestWakeLock();
 
@@ -378,6 +421,7 @@
         if (hostPeer) { hostPeer.destroy(); hostPeer = null; }
         if (stream) stream.getTracks().forEach(t => t.stop());
         if (audioCtx) audioCtx.close();
+        gainNode = null;
         isRunning = false;
         statusEl.textContent = '停止中';
         statusEl.classList.remove('active', 'error');
