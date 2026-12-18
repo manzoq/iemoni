@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ v1.6</title>
+  <title>イエモニ v1.7</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -63,39 +63,6 @@
     .status.active { background: #1b5e20; color: #81c784; }
     .status.listening { background: #0d47a1; color: #90caf9; }
     .status.error { background: #4a1414; color: #ff8a80; }
-    .meter-wrap {
-      width: 100%;
-      height: 20px;
-      background: #333;
-      border-radius: 10px;
-      overflow: hidden;
-      position: relative;
-      margin-bottom: 6px;
-    }
-    .meter-bar {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #4fc3f7, #ff9800, #f44336);
-      transition: width 0.05s linear;
-    }
-    .threshold-line {
-      position: absolute;
-      top: 0; bottom: 0; width: 3px;
-      background: #fff;
-      box-shadow: 0 0 4px #000;
-    }
-    .threshold-line.sub {
-      width: 2px;
-      background: #ffeb3b;
-      opacity: 0.85;
-    }
-    .meter-val {
-      display: flex;
-      justify-content: space-between;
-      font-size: 0.85rem;
-      color: #bbb;
-      margin-bottom: 10px;
-    }
     .chart-wrap {
       margin-bottom: 14px;
     }
@@ -104,8 +71,15 @@
       justify-content: space-between;
       align-items: center;
       margin-bottom: 6px;
-      font-size: 0.78rem;
-      color: #aaa;
+      font-size: 0.8rem;
+      color: #bbb;
+    }
+    .chart-stats {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      color: #ccc;
+      margin-top: 6px;
     }
     .range-btns {
       display: flex;
@@ -130,7 +104,7 @@
     }
     canvas.vol-chart {
       width: 100%;
-      height: 110px;
+      height: 130px;
       display: block;
       background: #141414;
       border-radius: 10px;
@@ -183,7 +157,7 @@
 </head>
 <body>
 
-  <div class="ver-badge">イエモニ v1.6</div>
+  <div class="ver-badge">イエモニ v1.7</div>
 
   <div class="card">
     <h1>🔊 イエモニ</h1>
@@ -202,16 +176,6 @@
     <div id="monitorView">
       <div id="status" class="status">停止中</div>
 
-      <div class="meter-wrap">
-        <div id="meterBar" class="meter-bar"></div>
-        <div id="burstLine" class="threshold-line sub" style="left: 20%;"></div>
-        <div id="thresholdLine" class="threshold-line" style="left: 25%;"></div>
-      </div>
-      <div class="meter-val">
-        <span id="burstCountLabel" style="color:#ffeb3b;">直近回数: 0回</span>
-        <span>現在の音量: <span id="volVal">0</span>%</span>
-      </div>
-
       <div class="chart-wrap">
         <div class="chart-header">
           <span>音量推移グラフ</span>
@@ -221,35 +185,35 @@
             <button type="button" class="range-btn" data-min="5">5分</button>
           </div>
         </div>
-        <canvas id="monitorChart" class="vol-chart" width="360" height="110"></canvas>
+        <canvas id="monitorChart" class="vol-chart" width="360" height="130"></canvas>
+        <div class="chart-stats">
+          <span id="burstCountLabel" style="color:#ffeb3b;">直近回数: 0回</span>
+          <span>現在の音量: <span id="volVal">0</span>%</span>
+        </div>
       </div>
 
       <button id="toggleBtn" class="btn-start">監視を開始する</button>
       <button id="testBtn" class="btn-test">通知テストを送る</button>
-      <div class="note">※監視中は画面スリープを自動防止します。白線＝連続しきい値、黄線＝回数しきい値。</div>
+      <div class="note">※監視中は画面スリープを自動防止します。白点線＝連続しきい値、黄点線＝回数しきい値。</div>
     </div>
 
     <!-- 視聴（受信） -->
     <div id="listenView" class="hidden">
       <div id="listenStatus" class="status">待機中</div>
 
-      <div class="meter-wrap">
-        <div id="listenMeterBar" class="meter-bar"></div>
-      </div>
-      <div class="meter-val" style="justify-content: flex-end;">
-        <span>受信音量: <span id="listenVolVal">0</span>%</span>
-      </div>
-
       <div class="chart-wrap">
         <div class="chart-header">
           <span>受信音量推移グラフ</span>
           <div class="range-btns" data-target="listen">
-            <button type="button" class="range-btn" data-min="1">1分</button>
-            <button type="button" class="range-btn active" data-min="3">3分</button>
+            <button type="button" class="range-btn active" data-min="1">1分</button>
+            <button type="button" class="range-btn" data-min="3">3分</button>
             <button type="button" class="range-btn" data-min="5">5分</button>
           </div>
         </div>
-        <canvas id="listenChart" class="vol-chart" width="360" height="110"></canvas>
+        <canvas id="listenChart" class="vol-chart" width="360" height="130"></canvas>
+        <div class="chart-stats" style="justify-content: flex-end;">
+          <span>受信音量: <span id="listenVolVal">0</span>%</span>
+        </div>
       </div>
 
       <button id="listenBtn" class="btn-test">ライブ音声を聞く</button>
@@ -264,14 +228,14 @@
     <label class="range-label">マイク感度（ブースト） <span id="gainLabel">50.0倍</span></label>
     <input type="range" id="micGain" min="1.0" max="100.0" step="1.0" value="50.0">
 
-    <div class="section-title">判定① 連続で鳴ったら通知（白線）</div>
+    <div class="section-title">判定① 連続で鳴ったら通知（白点線）</div>
     <label class="range-label">音量しきい値 <span id="thLabel">25%</span></label>
     <input type="range" id="threshold" min="5" max="95" value="25">
 
     <label class="range-label">継続時間 <span id="durLabel">1.0秒</span></label>
     <input type="range" id="duration" min="0.1" max="3.0" step="0.1" value="1.0">
 
-    <div class="section-title">判定② 複数回鳴ったら通知（黄線）</div>
+    <div class="section-title">判定② 複数回鳴ったら通知（黄点線）</div>
     <label class="range-label">回数用しきい値 <span id="burstThLabel">20%</span></label>
     <input type="range" id="burstTh" min="5" max="95" value="20">
 
@@ -347,8 +311,6 @@
     const burstWinInput = document.getElementById('burstWin');
     const burstCntInput = document.getElementById('burstCnt');
     const coolInput = document.getElementById('cooldown');
-    const thresholdLine = document.getElementById('thresholdLine');
-    const burstLine = document.getElementById('burstLine');
     const burstCountLabel = document.getElementById('burstCountLabel');
 
     // 保存値の復元
@@ -364,6 +326,20 @@
     restore(burstCntInput, 'iemoni_burst_cnt');
     restore(coolInput, 'iemoni_cool');
 
+    // 音量計算（無音誤差 1/128 をカットして 9% 張り付きを防止）
+    function calcVolPercent(dataArray) {
+      let maxDiff = 0;
+      for (let i = 0; i < dataArray.length; i++) {
+        const rawDiff = Math.abs(dataArray[i] - 128);
+        if (rawDiff <= 1) continue; // 量子化ノイズカット
+        const diff = rawDiff / 128;
+        if (diff > maxDiff) maxDiff = diff;
+      }
+      if (maxDiff === 0) return 0;
+      const boosted = Math.sqrt(Math.min(1, maxDiff));
+      return Math.min(100, Math.round(boosted * 100));
+    }
+
     // グラフ関連
     const monitorChart = document.getElementById('monitorChart');
     const listenChart = document.getElementById('listenChart');
@@ -371,9 +347,11 @@
     let monitorHistory = [];
     let listenHistory = [];
     let monitorRangeMin = 3;
-    let listenRangeMin = 3;
+    let listenRangeMin = 1;
     let lastMonitorPlot = 0;
     let lastListenPlot = 0;
+    let monitorPeak = 0; // ピークホールド用
+    let listenPeak = 0;  // ピークホールド用
 
     document.querySelectorAll('.range-btns').forEach(group => {
       const target = group.dataset.target;
@@ -405,10 +383,10 @@
       const ctx = canvas.getContext('2d');
       const w = canvas.width;
       const h = canvas.height;
-      const padLeft = 28;
-      const padRight = 8;
-      const padTop = 8;
-      const padBottom = 18;
+      const padLeft = 36; // 100%が見切れないよう余白を確保
+      const padRight = 10;
+      const padTop = 10;
+      const padBottom = 20;
       const plotW = w - padLeft - padRight;
       const plotH = h - padTop - padBottom;
 
@@ -426,14 +404,14 @@
         ctx.moveTo(padLeft, y);
         ctx.lineTo(w - padRight, y);
         ctx.stroke();
-        ctx.fillStyle = '#777';
-        ctx.fillText(pct + '%', padLeft - 4, y);
+        ctx.fillStyle = '#888';
+        ctx.fillText(pct + '%', padLeft - 5, y);
       });
 
       // 横軸ラベル
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      ctx.fillStyle = '#777';
+      ctx.fillStyle = '#888';
       ctx.fillText(`-${rangeMin}分`, padLeft, h - 3);
       ctx.textAlign = 'right';
       ctx.fillText('今', w - padRight, h - 3);
@@ -503,14 +481,13 @@
     }
 
     let gainNode = null;
+    let remoteGainNode = null;
 
     const updateLabels = () => {
       document.getElementById('gainLabel').textContent = Number(gainInput.value).toFixed(1) + '倍';
       document.getElementById('thLabel').textContent = thInput.value + '%';
-      thresholdLine.style.left = thInput.value + '%';
       document.getElementById('durLabel').textContent = Number(durInput.value).toFixed(1) + '秒';
       document.getElementById('burstThLabel').textContent = burstThInput.value + '%';
-      burstLine.style.left = burstThInput.value + '%';
       document.getElementById('burstWinLabel').textContent = burstWinInput.value + '秒以内';
       document.getElementById('burstCntLabel').textContent = burstCntInput.value + '回';
       document.getElementById('coolLabel').textContent = coolInput.value + '秒';
@@ -525,6 +502,9 @@
 
       if (gainNode) {
         gainNode.gain.value = Number(gainInput.value);
+      }
+      if (remoteGainNode) {
+        remoteGainNode.gain.value = Number(gainInput.value);
       }
       drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
     };
@@ -547,12 +527,10 @@
     const statusEl = document.getElementById('status');
     const toggleBtn = document.getElementById('toggleBtn');
     const testBtn = document.getElementById('testBtn');
-    const meterBar = document.getElementById('meterBar');
     const volVal = document.getElementById('volVal');
     const historyEl = document.getElementById('history');
     const listenStatus = document.getElementById('listenStatus');
     const listenBtn = document.getElementById('listenBtn');
-    const listenMeterBar = document.getElementById('listenMeterBar');
     const listenVolVal = document.getElementById('listenVolVal');
     const remoteAudio = document.getElementById('remoteAudio');
 
@@ -682,6 +660,7 @@
           wasAboveBurst = false;
           monitorHistory = [];
           lastMonitorPlot = 0;
+          monitorPeak = 0;
 
           statusEl.textContent = '監視中...';
           statusEl.classList.add('active');
@@ -707,15 +686,9 @@
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
           intervalId = setInterval(() => {
             analyser.getByteTimeDomainData(dataArray);
-            let maxDiff = 0;
-            for (let i = 0; i < dataArray.length; i++) {
-              const diff = Math.abs(dataArray[i] - 128) / 128;
-              if (diff > maxDiff) maxDiff = diff;
-            }
-            const boosted = Math.sqrt(Math.min(1, maxDiff));
-            const volPercent = Math.min(100, Math.round(boosted * 100));
-            meterBar.style.width = volPercent + '%';
+            const volPercent = calcVolPercent(dataArray);
             volVal.textContent = volPercent;
+            if (volPercent > monitorPeak) monitorPeak = volPercent;
 
             const threshold = Number(thInput.value);
             const requiredMs = Number(durInput.value) * 1000;
@@ -725,10 +698,11 @@
             const cooldownMs = Number(coolInput.value) * 1000;
             const now = Date.now();
 
-            // グラフ更新（0.5秒ごと）
+            // グラフ更新（0.5秒間の最大値＝ピークホールドを記録）
             if (now - lastMonitorPlot >= 500) {
               lastMonitorPlot = now;
-              pushChartPoint(monitorHistory, volPercent, now);
+              pushChartPoint(monitorHistory, monitorPeak, now);
+              monitorPeak = 0;
               drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
             }
 
@@ -771,7 +745,7 @@
                 `音量${volPercent}% (${triggerReason})`
               );
             }
-          }, 100);
+          }, 50); // 50msごとに高速サンプリング
         } catch (err) {
           alert('マイクの起動に失敗しました: ' + err);
         }
@@ -791,7 +765,6 @@
         statusEl.classList.remove('active', 'error');
         toggleBtn.textContent = '監視を開始する';
         toggleBtn.className = 'btn-start';
-        meterBar.style.width = '0%';
         volVal.textContent = '0';
 
         if (SEND_START_STOP_NOTIFY) {
@@ -813,48 +786,47 @@
       return dest.stream;
     }
 
-    // 視聴側オーディオメーター＆グラフ開始
+    // 視聴側オーディオグラフ開始（GainNode＋ピークホールド＋ノイズカット）
     function startRemoteMeter(remoteStream) {
       stopRemoteMeter();
       listenHistory = [];
       lastListenPlot = 0;
+      listenPeak = 0;
       try {
         remoteAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
         const source = remoteAudioCtx.createMediaStreamSource(remoteStream);
+        remoteGainNode = remoteAudioCtx.createGain();
+        remoteGainNode.gain.value = Number(gainInput.value);
         const rAnalyser = remoteAudioCtx.createAnalyser();
         rAnalyser.fftSize = 256;
-        source.connect(rAnalyser);
+        source.connect(remoteGainNode);
+        remoteGainNode.connect(rAnalyser);
 
         const dataArray = new Uint8Array(rAnalyser.frequencyBinCount);
         remoteMeterIntervalId = setInterval(() => {
           rAnalyser.getByteTimeDomainData(dataArray);
-          let maxDiff = 0;
-          for (let i = 0; i < dataArray.length; i++) {
-            const diff = Math.abs(dataArray[i] - 128) / 128;
-            if (diff > maxDiff) maxDiff = diff;
-          }
-          const boosted = Math.sqrt(Math.min(1, maxDiff));
-          const volPercent = Math.min(100, Math.round(boosted * 100));
-          listenMeterBar.style.width = volPercent + '%';
+          const volPercent = calcVolPercent(dataArray);
           listenVolVal.textContent = volPercent;
+          if (volPercent > listenPeak) listenPeak = volPercent;
 
           const now = Date.now();
           if (now - lastListenPlot >= 500) {
             lastListenPlot = now;
-            pushChartPoint(listenHistory, volPercent, now);
+            pushChartPoint(listenHistory, listenPeak, now);
+            listenPeak = 0;
             drawChart(listenChart, listenHistory, listenRangeMin, false);
           }
-        }, 100);
+        }, 50); // 50msごとに高速サンプリング
       } catch (e) {
-        console.error('視聴メーターエラー:', e);
+        console.error('視聴グラフエラー:', e);
       }
     }
 
-    // 視聴側オーディオメーター停止
+    // 視聴側オーディオグラフ停止
     function stopRemoteMeter() {
       if (remoteMeterIntervalId) { clearInterval(remoteMeterIntervalId); remoteMeterIntervalId = null; }
       if (remoteAudioCtx) { remoteAudioCtx.close(); remoteAudioCtx = null; }
-      listenMeterBar.style.width = '0%';
+      remoteGainNode = null;
       listenVolVal.textContent = '0';
     }
 
