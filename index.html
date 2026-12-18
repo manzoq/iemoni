@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ v1.9</title>
+  <title>イエモニ v2.0</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -49,7 +49,7 @@
       cursor: pointer;
     }
     .tab.active { background: #2979ff; color: #fff; }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
     .status {
       text-align: center;
       font-weight: bold;
@@ -125,6 +125,13 @@
     .btn-test { background: #2979ff; color: #fff; font-size: 0.9rem; padding: 10px; }
     .btn-notify-on { background: #388e3c; color: #fff; font-size: 0.9rem; padding: 10px; }
     .btn-notify-off { background: #424242; color: #ccc; font-size: 0.9rem; padding: 10px; }
+    .btn-night {
+      background: #0a0a0a;
+      color: #999;
+      border: 1px solid #333;
+      font-size: 0.9rem;
+      padding: 10px;
+    }
     .input-group { margin-bottom: 12px; }
     .input-group label { display: block; font-size: 0.85rem; color: #bbb; margin-bottom: 4px; }
     input[type="text"] {
@@ -156,11 +163,51 @@
       gap: 8px;
     }
     .note { font-size: 0.78rem; color: #888; line-height: 1.4; margin-top: 8px; }
+
+    /* ナイトモード（真っ黒画面） */
+    #nightOverlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      background: #000000;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding: 40px 20px;
+      box-sizing: border-box;
+    }
+    #nightBackBtn {
+      width: auto;
+      min-width: 160px;
+      padding: 12px 28px;
+      margin: 0;
+      background: #000000;
+      color: #3a3a3a;
+      border: 1px solid #222222;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      font-weight: normal;
+      cursor: pointer;
+    }
+    #nightBackBtn:active {
+      color: #666;
+      border-color: #444;
+    }
   </style>
 </head>
 <body>
 
-  <div class="ver-badge">イエモニ v1.9</div>
+  <!-- ナイトモード用フルスクリーン真っ黒カバー -->
+  <div id="nightOverlay" class="hidden">
+    <button type="button" id="nightBackBtn">戻る</button>
+  </div>
+
+  <div class="ver-badge">イエモニ v2.0</div>
 
   <div class="card">
     <h1>🔊 イエモニ</h1>
@@ -198,7 +245,8 @@
       <button id="toggleBtn" class="btn-start">監視を開始する</button>
       <button id="lineToggleBtn" class="btn-notify-on">LINE通知: ON（タップで停止）</button>
       <button id="testBtn" class="btn-test">通知テストを送る</button>
-      <div class="note">※監視中は画面スリープを自動防止します。白点線＝連続しきい値、黄点線＝回数しきい値。</div>
+      <button id="nightModeBtn" class="btn-night">🌙 ナイトモード（画面を黒くする）</button>
+      <div class="note">※監視中は画面スリープを自動防止します。ナイトモード中も監視は継続します。</div>
     </div>
 
     <!-- 視聴（受信） -->
@@ -281,6 +329,19 @@
     const PEER_PREFIX = 'iemoni-room-';
     const SHORT_URL = 'https://x.gd/qkNMx';
     const SEND_START_STOP_NOTIFY = false;
+
+    // ナイトモード（画面を真っ黒にして監視を継続）
+    const nightOverlay = document.getElementById('nightOverlay');
+    const nightModeBtn = document.getElementById('nightModeBtn');
+    const nightBackBtn = document.getElementById('nightBackBtn');
+    nightModeBtn.onclick = () => {
+      nightOverlay.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+    };
+    nightBackBtn.onclick = () => {
+      nightOverlay.classList.add('hidden');
+      document.body.style.overflow = '';
+    };
 
     // URLパラメータと保存済み合言葉の復元（デフォルト空欄）
     const params = new URLSearchParams(window.location.search);
