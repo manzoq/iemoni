@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ v1.7</title>
+  <title>イエモニ v1.8</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -157,7 +157,7 @@
 </head>
 <body>
 
-  <div class="ver-badge">イエモニ v1.7</div>
+  <div class="ver-badge">イエモニ v1.8</div>
 
   <div class="card">
     <h1>🔊 イエモニ</h1>
@@ -203,7 +203,7 @@
 
       <div class="chart-wrap">
         <div class="chart-header">
-          <span>受信音量推移グラフ</span>
+          <span>受信音量推移グラフ（モニター連動）</span>
           <div class="range-btns" data-target="listen">
             <button type="button" class="range-btn active" data-min="1">1分</button>
             <button type="button" class="range-btn" data-min="3">3分</button>
@@ -212,13 +212,13 @@
         </div>
         <canvas id="listenChart" class="vol-chart" width="360" height="130"></canvas>
         <div class="chart-stats" style="justify-content: flex-end;">
-          <span>受信音量: <span id="listenVolVal">0</span>%</span>
+          <span>現在の音量: <span id="listenVolVal">0</span>%</span>
         </div>
       </div>
 
       <button id="listenBtn" class="btn-test">ライブ音声を聞く</button>
       <audio id="remoteAudio" autoplay playsinline controls style="width:100%; margin-top:10px;"></audio>
-      <div class="note">※モニターと同じ「合言葉」を入力してボタンを押すと、マイク音声と音量グラフがリアルタイムで動きます。</div>
+      <div class="note">※モニター側から実測の音量データを受け取ってグラフを描画します。</div>
     </div>
   </div>
 
@@ -288,7 +288,7 @@
         monitorView.classList.add('hidden');
         optionsCard.classList.add('hidden');
         historyCard.classList.add('hidden');
-        drawChart(listenChart, listenHistory, listenRangeMin, false);
+        drawChart(listenChart, listenHistory, listenRangeMin, remoteTh, remoteBurstTh);
       } else {
         tabMonitor.classList.add('active');
         tabListen.classList.remove('active');
@@ -296,7 +296,7 @@
         listenView.classList.add('hidden');
         optionsCard.classList.remove('hidden');
         historyCard.classList.remove('hidden');
-        drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
+        drawChart(monitorChart, monitorHistory, monitorRangeMin, Number(thInput.value), Number(burstThInput.value));
       }
     }
     tabMonitor.onclick = () => switchTab('monitor');
@@ -326,12 +326,12 @@
     restore(burstCntInput, 'iemoni_burst_cnt');
     restore(coolInput, 'iemoni_cool');
 
-    // 音量計算（無音誤差 1/128 をカットして 9% 張り付きを防止）
+    // 音量計算（無音誤差 1/128 をカット）
     function calcVolPercent(dataArray) {
       let maxDiff = 0;
       for (let i = 0; i < dataArray.length; i++) {
         const rawDiff = Math.abs(dataArray[i] - 128);
-        if (rawDiff <= 1) continue; // 量子化ノイズカット
+        if (rawDiff <= 1) continue;
         const diff = rawDiff / 128;
         if (diff > maxDiff) maxDiff = diff;
       }
@@ -349,9 +349,9 @@
     let monitorRangeMin = 3;
     let listenRangeMin = 1;
     let lastMonitorPlot = 0;
-    let lastListenPlot = 0;
-    let monitorPeak = 0; // ピークホールド用
-    let listenPeak = 0;  // ピークホールド用
+    let monitorPeak = 0;
+    let remoteTh = 25;
+    let remoteBurstTh = 20;
 
     document.querySelectorAll('.range-btns').forEach(group => {
       const target = group.dataset.target;
@@ -362,10 +362,10 @@
           const min = Number(btn.dataset.min);
           if (target === 'monitor') {
             monitorRangeMin = min;
-            drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
+            drawChart(monitorChart, monitorHistory, monitorRangeMin, Number(thInput.value), Number(burstThInput.value));
           } else {
             listenRangeMin = min;
-            drawChart(listenChart, listenHistory, listenRangeMin, false);
+            drawChart(listenChart, listenHistory, listenRangeMin, remoteTh, remoteBurstTh);
           }
         };
       });
@@ -379,11 +379,11 @@
       }
     }
 
-    function drawChart(canvas, historyArr, rangeMin, showThresholds) {
+    function drawChart(canvas, historyArr, rangeMin, thVal, burstThVal) {
       const ctx = canvas.getContext('2d');
       const w = canvas.width;
       const h = canvas.height;
-      const padLeft = 36; // 100%が見切れないよう余白を確保
+      const padLeft = 36;
       const padRight = 10;
       const padTop = 10;
       const padBottom = 20;
@@ -455,10 +455,10 @@
         ctx.stroke();
       }
 
-      // しきい値ライン（モニターのみ）
-      if (showThresholds) {
-        const thY = padTop + plotH - (Number(thInput.value) / 100) * plotH;
-        const bY = padTop + plotH - (Number(burstThInput.value) / 100) * plotH;
+      // しきい値ライン
+      if (thVal !== null && burstThVal !== null) {
+        const thY = padTop + plotH - (thVal / 100) * plotH;
+        const bY = padTop + plotH - (burstThVal / 100) * plotH;
 
         ctx.save();
         ctx.setLineDash([4, 3]);
@@ -481,7 +481,6 @@
     }
 
     let gainNode = null;
-    let remoteGainNode = null;
 
     const updateLabels = () => {
       document.getElementById('gainLabel').textContent = Number(gainInput.value).toFixed(1) + '倍';
@@ -503,22 +502,20 @@
       if (gainNode) {
         gainNode.gain.value = Number(gainInput.value);
       }
-      if (remoteGainNode) {
-        remoteGainNode.gain.value = Number(gainInput.value);
-      }
-      drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
+      drawChart(monitorChart, monitorHistory, monitorRangeMin, Number(thInput.value), Number(burstThInput.value));
     };
     [gainInput, thInput, durInput, burstThInput, burstWinInput, burstCntInput, coolInput].forEach(el => {
       el.oninput = updateLabels;
     });
     updateLabels();
-    drawChart(listenChart, listenHistory, listenRangeMin, false);
+    drawChart(listenChart, listenHistory, listenRangeMin, remoteTh, remoteBurstTh);
 
     // 変数
     let isRunning = false;
     let audioCtx, analyser, stream, intervalId, keepAliveId, wakeLock = null;
     let hostPeer = null, listenerPeer = null, currentCall = null, dummyAudioCtx = null;
-    let remoteAudioCtx = null, remoteMeterIntervalId = null;
+    let hostDataConns = [];   // モニター側で受け付けたデータ接続一覧
+    let listenerDataConn = null; // 視聴側のデータ接続
     let reconnectTimer = null;
     let aboveSince = null, lastNotified = 0;
     let burstHits = [];
@@ -562,7 +559,7 @@
       historyEl.prepend(item);
     }
 
-    // ページを閉じたときのベストエフォート通知（OS側の制限で届かない場合あり）
+    // ページを閉じたときのベストエフォート通知
     window.addEventListener('pagehide', () => {
       if (isRunning && SEND_START_STOP_NOTIFY && navigator.sendBeacon) {
         const payload = JSON.stringify({ message: `[${getTimeStr()}]\n停止しました（ページ終了）` });
@@ -591,6 +588,20 @@
       if (wakeLock) { wakeLock.release(); wakeLock = null; }
     }
 
+    // 視聴側全員に音量データを配信
+    function broadcastVolume(vol) {
+      if (hostDataConns.length === 0) return;
+      const payload = {
+        v: vol,
+        th: Number(thInput.value),
+        bth: Number(burstThInput.value)
+      };
+      hostDataConns = hostDataConns.filter(conn => conn && conn.open);
+      hostDataConns.forEach(conn => {
+        try { conn.send(payload); } catch (e) {}
+      });
+    }
+
     // PeerJS 初期化・自動再接続
     function initHostPeer(room) {
       if (!isRunning) return;
@@ -598,6 +609,7 @@
       if (hostPeer && !hostPeer.destroyed) {
         hostPeer.destroy();
       }
+      hostDataConns = [];
       hostPeer = new Peer(PEER_PREFIX + room);
       hostPeer.on('open', () => {
         statusEl.textContent = '監視中（ライブ接続OK）';
@@ -606,6 +618,12 @@
       });
       hostPeer.on('call', (call) => {
         call.answer(stream);
+      });
+      hostPeer.on('connection', (conn) => {
+        hostDataConns.push(conn);
+        conn.on('close', () => {
+          hostDataConns = hostDataConns.filter(c => c !== conn);
+        });
       });
       hostPeer.on('disconnected', () => {
         if (!isRunning) return;
@@ -698,12 +716,14 @@
             const cooldownMs = Number(coolInput.value) * 1000;
             const now = Date.now();
 
-            // グラフ更新（0.5秒間の最大値＝ピークホールドを記録）
+            // グラフ更新（0.5秒間の最大値＝ピークホールドを記録＆視聴側へ送信）
             if (now - lastMonitorPlot >= 500) {
               lastMonitorPlot = now;
-              pushChartPoint(monitorHistory, monitorPeak, now);
+              const peakToPlot = monitorPeak;
               monitorPeak = 0;
-              drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
+              pushChartPoint(monitorHistory, peakToPlot, now);
+              drawChart(monitorChart, monitorHistory, monitorRangeMin, threshold, burstTh);
+              broadcastVolume(peakToPlot);
             }
 
             // 判定②：直近の秒数内での「立ち上がり」回数をカウント
@@ -745,7 +765,7 @@
                 `音量${volPercent}% (${triggerReason})`
               );
             }
-          }, 50); // 50msごとに高速サンプリング
+          }, 50);
         } catch (err) {
           alert('マイクの起動に失敗しました: ' + err);
         }
@@ -755,6 +775,8 @@
         clearInterval(keepAliveId);
         if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
         releaseWakeLock();
+        hostDataConns.forEach(c => { try { c.close(); } catch (e) {} });
+        hostDataConns = [];
         if (hostPeer) { hostPeer.destroy(); hostPeer = null; }
         if (stream) stream.getTracks().forEach(t => t.stop());
         if (audioCtx) audioCtx.close();
@@ -779,64 +801,21 @@
       const dest = dummyAudioCtx.createMediaStreamDestination();
       const osc = dummyAudioCtx.createOscillator();
       const gain = dummyAudioCtx.createGain();
-      gain.gain.value = 0; // 無音
+      gain.gain.value = 0;
       osc.connect(gain);
       gain.connect(dest);
       osc.start();
       return dest.stream;
     }
 
-    // 視聴側オーディオグラフ開始（GainNode＋ピークホールド＋ノイズカット）
-    function startRemoteMeter(remoteStream) {
-      stopRemoteMeter();
-      listenHistory = [];
-      lastListenPlot = 0;
-      listenPeak = 0;
-      try {
-        remoteAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const source = remoteAudioCtx.createMediaStreamSource(remoteStream);
-        remoteGainNode = remoteAudioCtx.createGain();
-        remoteGainNode.gain.value = Number(gainInput.value);
-        const rAnalyser = remoteAudioCtx.createAnalyser();
-        rAnalyser.fftSize = 256;
-        source.connect(remoteGainNode);
-        remoteGainNode.connect(rAnalyser);
-
-        const dataArray = new Uint8Array(rAnalyser.frequencyBinCount);
-        remoteMeterIntervalId = setInterval(() => {
-          rAnalyser.getByteTimeDomainData(dataArray);
-          const volPercent = calcVolPercent(dataArray);
-          listenVolVal.textContent = volPercent;
-          if (volPercent > listenPeak) listenPeak = volPercent;
-
-          const now = Date.now();
-          if (now - lastListenPlot >= 500) {
-            lastListenPlot = now;
-            pushChartPoint(listenHistory, listenPeak, now);
-            listenPeak = 0;
-            drawChart(listenChart, listenHistory, listenRangeMin, false);
-          }
-        }, 50); // 50msごとに高速サンプリング
-      } catch (e) {
-        console.error('視聴グラフエラー:', e);
-      }
-    }
-
-    // 視聴側オーディオグラフ停止
-    function stopRemoteMeter() {
-      if (remoteMeterIntervalId) { clearInterval(remoteMeterIntervalId); remoteMeterIntervalId = null; }
-      if (remoteAudioCtx) { remoteAudioCtx.close(); remoteAudioCtx = null; }
-      remoteGainNode = null;
-      listenVolVal.textContent = '0';
-    }
-
     // 視聴停止処理
     function stopListening(statusText = '待機中', isError = false) {
-      stopRemoteMeter();
+      if (listenerDataConn) { try { listenerDataConn.close(); } catch (e) {} listenerDataConn = null; }
       if (currentCall) { currentCall.close(); currentCall = null; }
       if (listenerPeer) { listenerPeer.destroy(); listenerPeer = null; }
       if (dummyAudioCtx) { dummyAudioCtx.close(); dummyAudioCtx = null; }
       remoteAudio.srcObject = null;
+      listenVolVal.textContent = '0';
       listenStatus.textContent = statusText;
       listenStatus.classList.remove('listening', 'error');
       if (isError) listenStatus.classList.add('error');
@@ -844,7 +823,7 @@
       listenBtn.className = 'btn-test';
     }
 
-    // 視聴：ライブ音声を聞く
+    // 視聴：ライブ音声＆音量データを受信
     listenBtn.onclick = () => {
       if (currentCall || listenerPeer) {
         stopListening('待機中');
@@ -854,6 +833,9 @@
       const room = roomInput.value.trim();
       if (!room) { alert('合言葉を入力してください'); return; }
 
+      listenHistory = [];
+      drawChart(listenChart, listenHistory, listenRangeMin, remoteTh, remoteBurstTh);
+
       listenStatus.textContent = '接続中...';
       listenStatus.classList.remove('error', 'listening');
       listenBtn.textContent = '接続をキャンセル';
@@ -862,6 +844,19 @@
       listenerPeer = new Peer();
       listenerPeer.on('open', () => {
         try {
+          // 1. データ通信でモニター側の音量％としきい値を受け取る
+          listenerDataConn = listenerPeer.connect(PEER_PREFIX + room);
+          listenerDataConn.on('data', (data) => {
+            if (data && typeof data.v === 'number') {
+              listenVolVal.textContent = data.v;
+              if (typeof data.th === 'number') remoteTh = data.th;
+              if (typeof data.bth === 'number') remoteBurstTh = data.bth;
+              pushChartPoint(listenHistory, data.v, Date.now());
+              drawChart(listenChart, listenHistory, listenRangeMin, remoteTh, remoteBurstTh);
+            }
+          });
+
+          // 2. 音声通話でライブ音声を受け取る
           const silentStream = createSilentAudioStream();
           currentCall = listenerPeer.call(PEER_PREFIX + room, silentStream);
           if (!currentCall) {
@@ -871,8 +866,7 @@
           currentCall.on('stream', (remoteStream) => {
             remoteAudio.srcObject = remoteStream;
             remoteAudio.play().catch(() => {});
-            startRemoteMeter(remoteStream);
-            listenStatus.textContent = '受信中（ライブ音声）';
+            listenStatus.textContent = '受信中（ライブ音声・グラフ連動）';
             listenStatus.classList.add('listening');
             listenBtn.textContent = '視聴を停止する';
             listenBtn.className = 'btn-stop';
