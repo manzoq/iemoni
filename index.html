@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ v1.1</title>
+  <title>イエモニ v1.3</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -124,14 +124,14 @@
 </head>
 <body>
 
-  <div class="ver-badge">イエモニ v1.1</div>
+  <div class="ver-badge">イエモニ v1.3</div>
 
   <div class="card">
     <h1>🔊 イエモニ</h1>
 
     <div class="tabs">
-      <button id="tabMonitor" class="tab active">家A（送信・監視）</button>
-      <button id="tabListen" class="tab">家B（受信・視聴）</button>
+      <button id="tabMonitor" class="tab active">モニター</button>
+      <button id="tabListen" class="tab">視聴</button>
     </div>
 
     <div class="input-group">
@@ -139,7 +139,7 @@
       <input type="text" id="roomId" placeholder="合言葉を入力">
     </div>
 
-    <!-- 家A：監視モード -->
+    <!-- モニター（送信・監視） -->
     <div id="monitorView">
       <div id="status" class="status">停止中</div>
 
@@ -151,23 +151,23 @@
 
       <button id="toggleBtn" class="btn-start">監視を開始する</button>
       <button id="testBtn" class="btn-test">通知テストを送る</button>
-      <div class="note">※監視中は画面スリープを自動防止します。充電器に繋いで使うのがおすすめです。</div>
+      <div class="note">※監視中は画面スリープを自動防止します。通信が切れても自動で再接続します。</div>
     </div>
 
-    <!-- 家B：視聴モード -->
+    <!-- 視聴（受信） -->
     <div id="listenView" class="hidden">
       <div id="listenStatus" class="status">待機中</div>
       <button id="listenBtn" class="btn-test">ライブ音声を聞く</button>
       <audio id="remoteAudio" autoplay playsinline controls style="width:100%; margin-top:10px;"></audio>
-      <div class="note">※家Aと同じ「合言葉」を入力してボタンを押すと、スマホAのマイク音声がリアルタイムで流れます。</div>
+      <div class="note">※モニターと同じ「合言葉」を入力してボタンを押すと、マイク音声がリアルタイムで流れます。</div>
     </div>
   </div>
 
-  <!-- 検知オプション（家A用） -->
+  <!-- 検知オプション（モニター用） -->
   <div id="optionsCard" class="card">
     <h2 style="font-size:1rem; margin:0 0 8px;">検知オプション</h2>
-    <label class="range-label">マイク感度（ブースト） <span id="gainLabel">3.0倍</span></label>
-    <input type="range" id="micGain" min="1.0" max="10.0" step="0.5" value="3.0">
+    <label class="range-label">マイク感度（ブースト） <span id="gainLabel">10.0倍</span></label>
+    <input type="range" id="micGain" min="1.0" max="50.0" step="1.0" value="10.0">
 
     <label class="range-label">音量しきい値 <span id="thLabel">40%</span></label>
     <input type="range" id="threshold" min="5" max="95" value="40">
@@ -179,7 +179,7 @@
     <input type="range" id="cooldown" min="5" max="300" step="5" value="30">
   </div>
 
-  <!-- 履歴（家A用） -->
+  <!-- 履歴（モニター用） -->
   <div id="historyCard" class="card">
     <h2 style="font-size:1rem; margin:0 0 8px;">通知履歴</h2>
     <div id="history" class="history">
@@ -268,8 +268,9 @@
 
     // 変数
     let isRunning = false;
-    let audioCtx, analyser, stream, intervalId, wakeLock = null;
+    let audioCtx, analyser, stream, intervalId, keepAliveId, wakeLock = null;
     let hostPeer = null, listenerPeer = null, currentCall = null, dummyAudioCtx = null;
+    let reconnectTimer = null;
     let aboveSince = null, lastNotified = 0;
 
     const statusEl = document.getElementById('status');
@@ -310,6 +311,14 @@
       historyEl.prepend(item);
     }
 
+    // ページを閉じたときのベストエフォート通知（OS側の制限で届かない場合あり）
+    window.addEventListener('pagehide', () => {
+      if (isRunning && SEND_START_STOP_NOTIFY && navigator.sendBeacon) {
+        const payload = JSON.stringify({ message: `[${getTimeStr()}]\n停止しました（ページ終了）` });
+        navigator.sendBeacon(GAS_URL, new Blob([payload], { type: 'text/plain' }));
+      }
+    });
+
     // テスト通知
     testBtn.onclick = async () => {
       testBtn.disabled = true;
@@ -331,18 +340,56 @@
       if (wakeLock) { wakeLock.release(); wakeLock = null; }
     }
 
-    // 家A：監視開始/停止
+    // PeerJS 初期化・自動再接続
+    function initHostPeer(room) {
+      if (!isRunning) return;
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (hostPeer && !hostPeer.destroyed) {
+        hostPeer.destroy();
+      }
+      hostPeer = new Peer(PEER_PREFIX + room);
+      hostPeer.on('open', () => {
+        statusEl.textContent = '監視中（ライブ接続OK）';
+        statusEl.classList.remove('error');
+        statusEl.classList.add('active');
+      });
+      hostPeer.on('call', (call) => {
+        call.answer(stream);
+      });
+      hostPeer.on('disconnected', () => {
+        if (!isRunning) return;
+        statusEl.textContent = '再接続中...';
+        statusEl.classList.remove('error');
+        reconnectTimer = setTimeout(() => {
+          if (isRunning && hostPeer && !hostPeer.destroyed) {
+            hostPeer.reconnect();
+          }
+        }, 3000);
+      });
+      hostPeer.on('error', (err) => {
+        if (!isRunning) return;
+        statusEl.textContent = 'Peerエラー: ' + err.type + '（再接続待機）';
+        statusEl.classList.add('error');
+        if (['network', 'server-error', 'socket-error', 'disconnected'].includes(err.type)) {
+          reconnectTimer = setTimeout(() => {
+            if (isRunning) initHostPeer(room);
+          }, 5000);
+        }
+      });
+    }
+
+    // モニター：監視開始/停止
     toggleBtn.onclick = async () => {
       if (!isRunning) {
         const room = roomInput.value.trim();
         if (!room) { alert('合言葉を入力してください'); return; }
         try {
-          // 自動ノイズ抑制・AGCをオフにして小さな音も拾いやすくする
+          // 自動ゲイン調整はONに戻し、ノイズ抑制・エコーキャンセルのみOFF
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
               echoCancellation: false,
               noiseSuppression: false,
-              autoGainControl: false
+              autoGainControl: true
             }
           });
           audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -357,31 +404,29 @@
 
           await requestWakeLock();
 
-          // PeerJSで家Bからの着信を待ち受ける
-          hostPeer = new Peer(PEER_PREFIX + room);
-          hostPeer.on('open', () => {
-            statusEl.textContent = '監視中（ライブ接続OK）';
-            statusEl.classList.remove('error');
-          });
-          hostPeer.on('call', (call) => {
-            call.answer(stream);
-          });
-          hostPeer.on('error', (err) => {
-            statusEl.textContent = 'Peerエラー: ' + err.type;
-            statusEl.classList.add('error');
-          });
-
-          const dataArray = new Uint8Array(analyser.frequencyBinCount);
           isRunning = true;
           statusEl.textContent = '監視中...';
           statusEl.classList.add('active');
           toggleBtn.textContent = '監視を停止する';
           toggleBtn.className = 'btn-stop';
 
+          initHostPeer(room);
+
+          // 30秒ごとに接続状態をチェックして切れていれば復活させる
+          keepAliveId = setInterval(() => {
+            if (!isRunning) return;
+            if (!hostPeer || hostPeer.destroyed) {
+              initHostPeer(room);
+            } else if (hostPeer.disconnected) {
+              hostPeer.reconnect();
+            }
+          }, 30000);
+
           if (SEND_START_STOP_NOTIFY) {
             sendLineAlert(`[${getTimeStr()}]\n開始しました`, '開始');
           }
 
+          const dataArray = new Uint8Array(analyser.frequencyBinCount);
           intervalId = setInterval(() => {
             analyser.getByteTimeDomainData(dataArray);
             let maxDiff = 0;
@@ -389,7 +434,9 @@
               const diff = Math.abs(dataArray[i] - 128) / 128;
               if (diff > maxDiff) maxDiff = diff;
             }
-            const volPercent = Math.min(100, Math.round(maxDiff * 100));
+            // 平方根（sqrt）をかけて小さな音ほどメーターが大きく振れるようにする
+            const boosted = Math.sqrt(Math.min(1, maxDiff));
+            const volPercent = Math.min(100, Math.round(boosted * 100));
             meterBar.style.width = volPercent + '%';
             volVal.textContent = volPercent;
 
@@ -416,13 +463,15 @@
           alert('マイクの起動に失敗しました: ' + err);
         }
       } else {
+        isRunning = false;
         clearInterval(intervalId);
+        clearInterval(keepAliveId);
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
         releaseWakeLock();
         if (hostPeer) { hostPeer.destroy(); hostPeer = null; }
         if (stream) stream.getTracks().forEach(t => t.stop());
         if (audioCtx) audioCtx.close();
         gainNode = null;
-        isRunning = false;
         statusEl.textContent = '停止中';
         statusEl.classList.remove('active', 'error');
         toggleBtn.textContent = '監視を開始する';
@@ -462,7 +511,7 @@
       listenBtn.className = 'btn-test';
     }
 
-    // 家B：ライブ音声を聞く
+    // 視聴：ライブ音声を聞く
     listenBtn.onclick = () => {
       if (currentCall || listenerPeer) {
         stopListening('待機中');
@@ -506,7 +555,7 @@
       });
       listenerPeer.on('error', (err) => {
         if (err.type === 'peer-unavailable') {
-          stopListening('家Aが見つかりません（監視中＆合言葉を確認）', true);
+          stopListening('モニター側が見つかりません（監視中＆合言葉を確認）', true);
         } else {
           stopListening('接続エラー: ' + err.type, true);
         }
