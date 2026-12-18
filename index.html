@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ v1.8</title>
+  <title>イエモニ v1.9</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -123,6 +123,8 @@
     .btn-start { background: #00c853; color: #fff; }
     .btn-stop { background: #d50000; color: #fff; }
     .btn-test { background: #2979ff; color: #fff; font-size: 0.9rem; padding: 10px; }
+    .btn-notify-on { background: #388e3c; color: #fff; font-size: 0.9rem; padding: 10px; }
+    .btn-notify-off { background: #424242; color: #ccc; font-size: 0.9rem; padding: 10px; }
     .input-group { margin-bottom: 12px; }
     .input-group label { display: block; font-size: 0.85rem; color: #bbb; margin-bottom: 4px; }
     input[type="text"] {
@@ -145,19 +147,20 @@
     }
     label.range-label { display: flex; justify-content: space-between; font-size: 0.88rem; margin-top: 8px; }
     input[type="range"] { width: 100%; margin: 6px 0; }
-    .history { max-height: 160px; overflow-y: auto; font-size: 0.85rem; }
+    .history { max-height: 180px; overflow-y: auto; font-size: 0.85rem; }
     .history-item {
       padding: 8px 0;
       border-bottom: 1px solid #333;
       display: flex;
       justify-content: space-between;
+      gap: 8px;
     }
     .note { font-size: 0.78rem; color: #888; line-height: 1.4; margin-top: 8px; }
   </style>
 </head>
 <body>
 
-  <div class="ver-badge">イエモニ v1.8</div>
+  <div class="ver-badge">イエモニ v1.9</div>
 
   <div class="card">
     <h1>🔊 イエモニ</h1>
@@ -193,6 +196,7 @@
       </div>
 
       <button id="toggleBtn" class="btn-start">監視を開始する</button>
+      <button id="lineToggleBtn" class="btn-notify-on">LINE通知: ON（タップで停止）</button>
       <button id="testBtn" class="btn-test">通知テストを送る</button>
       <div class="note">※監視中は画面スリープを自動防止します。白点線＝連続しきい値、黄点線＝回数しきい値。</div>
     </div>
@@ -211,14 +215,17 @@
           </div>
         </div>
         <canvas id="listenChart" class="vol-chart" width="360" height="130"></canvas>
-        <div class="chart-stats" style="justify-content: flex-end;">
+        <div class="chart-stats" style="justify-content: space-between;">
+          <span id="dataStatus" style="font-size:0.75rem; color:#888;">データ未接続</span>
           <span>現在の音量: <span id="listenVolVal">0</span>%</span>
         </div>
       </div>
 
       <button id="listenBtn" class="btn-test">ライブ音声を聞く</button>
       <audio id="remoteAudio" autoplay playsinline controls style="width:100%; margin-top:10px;"></audio>
-      <div class="note">※モニター側から実測の音量データを受け取ってグラフを描画します。</div>
+      <label class="range-label" style="margin-top:10px;">再生音量ブースト（視聴側） <span id="listenBoostLabel">1.0倍</span></label>
+      <input type="range" id="listenBoost" min="1.0" max="5.0" step="0.5" value="1.0">
+      <div class="note">※モニター側から実測の音量データを受け取ってグラフと履歴を更新します。</div>
     </div>
   </div>
 
@@ -252,8 +259,19 @@
 
   <!-- 履歴（モニター用） -->
   <div id="historyCard" class="card">
-    <h2 style="font-size:1rem; margin:0 0 8px;">通知履歴</h2>
+    <h2 style="font-size:1rem; margin:0 0 8px;">通知履歴（モニター）</h2>
     <div id="history" class="history">
+      <div style="color:#777; text-align:center;">まだ履歴はありません</div>
+    </div>
+  </div>
+
+  <!-- 履歴（視聴用） -->
+  <div id="listenHistoryCard" class="card hidden">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <h2 style="font-size:1rem; margin:0;">検知履歴（視聴）</h2>
+      <button type="button" id="clearListenHistoryBtn" style="width:auto; padding:4px 10px; margin:0; font-size:0.75rem; background:#333; color:#ccc; border-radius:6px;">クリア</button>
+    </div>
+    <div id="listenHistoryList" class="history">
       <div style="color:#777; text-align:center;">まだ履歴はありません</div>
     </div>
   </div>
@@ -262,7 +280,7 @@
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbz3XRsZGJUE_sHM7A-VmszTXjIwv4MrwWqYXCPxXI_vx4wTPowvhHf_CW4GmUFZcd4/exec';
     const PEER_PREFIX = 'iemoni-room-';
     const SHORT_URL = 'https://x.gd/qkNMx';
-    const SEND_START_STOP_NOTIFY = false; // 開始・停止通知をオンにする場合は true に変更
+    const SEND_START_STOP_NOTIFY = false;
 
     // URLパラメータと保存済み合言葉の復元（デフォルト空欄）
     const params = new URLSearchParams(window.location.search);
@@ -272,6 +290,25 @@
       localStorage.setItem('iemoni_room_id', roomInput.value.trim());
     });
 
+    // LINE通知オン・オフ（保存あり）
+    let lineNotifyEnabled = localStorage.getItem('iemoni_line_notify') !== 'false';
+    const lineToggleBtn = document.getElementById('lineToggleBtn');
+    function updateLineToggleUI() {
+      if (lineNotifyEnabled) {
+        lineToggleBtn.textContent = 'LINE通知: ON（タップで停止）';
+        lineToggleBtn.className = 'btn-notify-on';
+      } else {
+        lineToggleBtn.textContent = 'LINE通知: OFF（飛ばさない）';
+        lineToggleBtn.className = 'btn-notify-off';
+      }
+    }
+    lineToggleBtn.onclick = () => {
+      lineNotifyEnabled = !lineNotifyEnabled;
+      localStorage.setItem('iemoni_line_notify', lineNotifyEnabled);
+      updateLineToggleUI();
+    };
+    updateLineToggleUI();
+
     // タブ切り替え
     const tabMonitor = document.getElementById('tabMonitor');
     const tabListen = document.getElementById('tabListen');
@@ -279,12 +316,14 @@
     const listenView = document.getElementById('listenView');
     const optionsCard = document.getElementById('optionsCard');
     const historyCard = document.getElementById('historyCard');
+    const listenHistoryCard = document.getElementById('listenHistoryCard');
 
     function switchTab(mode) {
       if (mode === 'listen') {
         tabListen.classList.add('active');
         tabMonitor.classList.remove('active');
         listenView.classList.remove('hidden');
+        listenHistoryCard.classList.remove('hidden');
         monitorView.classList.add('hidden');
         optionsCard.classList.add('hidden');
         historyCard.classList.add('hidden');
@@ -293,9 +332,10 @@
         tabMonitor.classList.add('active');
         tabListen.classList.remove('active');
         monitorView.classList.remove('hidden');
-        listenView.classList.add('hidden');
         optionsCard.classList.remove('hidden');
         historyCard.classList.remove('hidden');
+        listenView.classList.add('hidden');
+        listenHistoryCard.classList.add('hidden');
         drawChart(monitorChart, monitorHistory, monitorRangeMin, Number(thInput.value), Number(burstThInput.value));
       }
     }
@@ -311,6 +351,7 @@
     const burstWinInput = document.getElementById('burstWin');
     const burstCntInput = document.getElementById('burstCnt');
     const coolInput = document.getElementById('cooldown');
+    const listenBoostInput = document.getElementById('listenBoost');
     const burstCountLabel = document.getElementById('burstCountLabel');
 
     // 保存値の復元
@@ -325,6 +366,40 @@
     restore(burstWinInput, 'iemoni_burst_win');
     restore(burstCntInput, 'iemoni_burst_cnt');
     restore(coolInput, 'iemoni_cool');
+    restore(listenBoostInput, 'iemoni_listen_boost');
+
+    // 視聴側の再生音量ブースト（Web Audio API）
+    let playbackCtx = null, playbackGain = null;
+    function applyListenBoost(remoteStream) {
+      try {
+        if (playbackCtx) { playbackCtx.close(); playbackCtx = null; playbackGain = null; }
+        const val = Number(listenBoostInput.value);
+        if (val <= 1.0) {
+          remoteAudio.srcObject = remoteStream;
+          remoteAudio.play().catch(() => {});
+          return;
+        }
+        playbackCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = playbackCtx.createMediaStreamSource(remoteStream);
+        playbackGain = playbackCtx.createGain();
+        playbackGain.gain.value = val;
+        const dest = playbackCtx.createMediaStreamDestination();
+        src.connect(playbackGain);
+        playbackGain.connect(dest);
+        remoteAudio.srcObject = dest.stream;
+        remoteAudio.play().catch(() => {});
+      } catch (e) {
+        remoteAudio.srcObject = remoteStream;
+        remoteAudio.play().catch(() => {});
+      }
+    }
+    listenBoostInput.oninput = () => {
+      const val = Number(listenBoostInput.value);
+      document.getElementById('listenBoostLabel').textContent = val.toFixed(1) + '倍';
+      localStorage.setItem('iemoni_listen_boost', listenBoostInput.value);
+      if (playbackGain) playbackGain.gain.value = val;
+    };
+    document.getElementById('listenBoostLabel').textContent = Number(listenBoostInput.value).toFixed(1) + '倍';
 
     // 音量計算（無音誤差 1/128 をカット）
     function calcVolPercent(dataArray) {
@@ -343,7 +418,7 @@
     // グラフ関連
     const monitorChart = document.getElementById('monitorChart');
     const listenChart = document.getElementById('listenChart');
-    const CHART_MAX_MS = 5 * 60 * 1000; // 最大5分保持
+    const CHART_MAX_MS = 5 * 60 * 1000;
     let monitorHistory = [];
     let listenHistory = [];
     let monitorRangeMin = 3;
@@ -392,7 +467,6 @@
 
       ctx.clearRect(0, 0, w, h);
 
-      // 背景グリッド（縦軸 0%, 50%, 100%）
       ctx.font = '10px -apple-system, sans-serif';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
@@ -408,7 +482,6 @@
         ctx.fillText(pct + '%', padLeft - 5, y);
       });
 
-      // 横軸ラベル
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
       ctx.fillStyle = '#888';
@@ -416,7 +489,6 @@
       ctx.textAlign = 'right';
       ctx.fillText('今', w - padRight, h - 3);
 
-      // 山なりグラフ（面＋線）
       const now = Date.now();
       const rangeMs = rangeMin * 60 * 1000;
       const startTime = now - rangeMs;
@@ -455,7 +527,6 @@
         ctx.stroke();
       }
 
-      // しきい値ライン
       if (thVal !== null && burstThVal !== null) {
         const thY = padTop + plotH - (thVal / 100) * plotH;
         const bY = padTop + plotH - (burstThVal / 100) * plotH;
@@ -514,8 +585,8 @@
     let isRunning = false;
     let audioCtx, analyser, stream, intervalId, keepAliveId, wakeLock = null;
     let hostPeer = null, listenerPeer = null, currentCall = null, dummyAudioCtx = null;
-    let hostDataConns = [];   // モニター側で受け付けたデータ接続一覧
-    let listenerDataConn = null; // 視聴側のデータ接続
+    let hostDataConns = [];
+    let listenerDataConn = null;
     let reconnectTimer = null;
     let aboveSince = null, lastNotified = 0;
     let burstHits = [];
@@ -526,16 +597,23 @@
     const testBtn = document.getElementById('testBtn');
     const volVal = document.getElementById('volVal');
     const historyEl = document.getElementById('history');
+    const listenHistoryList = document.getElementById('listenHistoryList');
+    const clearListenHistoryBtn = document.getElementById('clearListenHistoryBtn');
     const listenStatus = document.getElementById('listenStatus');
+    const dataStatus = document.getElementById('dataStatus');
     const listenBtn = document.getElementById('listenBtn');
     const listenVolVal = document.getElementById('listenVolVal');
     const remoteAudio = document.getElementById('remoteAudio');
+
+    clearListenHistoryBtn.onclick = () => {
+      listenHistoryList.innerHTML = '<div style="color:#777; text-align:center;">まだ履歴はありません</div>';
+    };
 
     function getTimeStr() {
       return new Date().toTimeString().slice(0, 8);
     }
 
-    async function sendLineAlert(text, label = null) {
+    async function sendLineAlert(text, label = null, statusTag = '送信済') {
       try {
         await fetch(GAS_URL, {
           method: 'POST',
@@ -543,25 +621,25 @@
           headers: { 'Content-Type': 'text/plain' },
           body: JSON.stringify({ message: text })
         });
-        if (label !== null) addHistory(label);
+        if (label !== null) addHistory(historyEl, label, statusTag, '#4fc3f7');
       } catch (e) {
         alert('送信エラー: ' + e.message);
       }
     }
 
-    function addHistory(label) {
-      if (historyEl.children[0] && historyEl.children[0].textContent.includes('まだ履歴')) {
-        historyEl.innerHTML = '';
+    function addHistory(container, label, tagText, tagColor = '#4fc3f7', timeStr = null) {
+      if (container.children[0] && container.children[0].textContent.includes('まだ履歴')) {
+        container.innerHTML = '';
       }
       const item = document.createElement('div');
       item.className = 'history-item';
-      item.innerHTML = `<span>${getTimeStr()} ${label}</span><span style="color:#4fc3f7;">送信済</span>`;
-      historyEl.prepend(item);
+      item.innerHTML = `<span>${timeStr || getTimeStr()} ${label}</span><span style="color:${tagColor}; white-space:nowrap;">${tagText}</span>`;
+      container.prepend(item);
     }
 
     // ページを閉じたときのベストエフォート通知
     window.addEventListener('pagehide', () => {
-      if (isRunning && SEND_START_STOP_NOTIFY && navigator.sendBeacon) {
+      if (isRunning && SEND_START_STOP_NOTIFY && lineNotifyEnabled && navigator.sendBeacon) {
         const payload = JSON.stringify({ message: `[${getTimeStr()}]\n停止しました（ページ終了）` });
         navigator.sendBeacon(GAS_URL, new Blob([payload], { type: 'text/plain' }));
       }
@@ -571,7 +649,7 @@
     testBtn.onclick = async () => {
       testBtn.disabled = true;
       testBtn.textContent = '送信中...';
-      await sendLineAlert('通知テスト', '通知テスト');
+      await sendLineAlert('通知テスト', '通知テスト', '送信済');
       setTimeout(() => {
         testBtn.disabled = false;
         testBtn.textContent = '通知テストを送る';
@@ -588,14 +666,9 @@
       if (wakeLock) { wakeLock.release(); wakeLock = null; }
     }
 
-    // 視聴側全員に音量データを配信
-    function broadcastVolume(vol) {
+    // 視聴側全員にデータ配信
+    function broadcastData(payload) {
       if (hostDataConns.length === 0) return;
-      const payload = {
-        v: vol,
-        th: Number(thInput.value),
-        bth: Number(burstThInput.value)
-      };
       hostDataConns = hostDataConns.filter(conn => conn && conn.open);
       hostDataConns.forEach(conn => {
         try { conn.send(payload); } catch (e) {}
@@ -620,8 +693,13 @@
         call.answer(stream);
       });
       hostPeer.on('connection', (conn) => {
-        hostDataConns.push(conn);
+        conn.on('open', () => {
+          hostDataConns.push(conn);
+        });
         conn.on('close', () => {
+          hostDataConns = hostDataConns.filter(c => c !== conn);
+        });
+        conn.on('error', () => {
           hostDataConns = hostDataConns.filter(c => c !== conn);
         });
       });
@@ -687,7 +765,6 @@
 
           initHostPeer(room);
 
-          // 30秒ごとに接続状態をチェックして切れていれば復活させる
           keepAliveId = setInterval(() => {
             if (!isRunning) return;
             if (!hostPeer || hostPeer.destroyed) {
@@ -697,7 +774,7 @@
             }
           }, 30000);
 
-          if (SEND_START_STOP_NOTIFY) {
+          if (SEND_START_STOP_NOTIFY && lineNotifyEnabled) {
             sendLineAlert(`[${getTimeStr()}]\n開始しました`, '開始');
           }
 
@@ -716,17 +793,17 @@
             const cooldownMs = Number(coolInput.value) * 1000;
             const now = Date.now();
 
-            // グラフ更新（0.5秒間の最大値＝ピークホールドを記録＆視聴側へ送信）
+            // グラフ更新（0.5秒間のピークを記録＆視聴側へ送信）
             if (now - lastMonitorPlot >= 500) {
               lastMonitorPlot = now;
               const peakToPlot = monitorPeak;
               monitorPeak = 0;
               pushChartPoint(monitorHistory, peakToPlot, now);
               drawChart(monitorChart, monitorHistory, monitorRangeMin, threshold, burstTh);
-              broadcastVolume(peakToPlot);
+              broadcastData({ type: 'vol', v: peakToPlot, th: threshold, bth: burstTh });
             }
 
-            // 判定②：直近の秒数内での「立ち上がり」回数をカウント
+            // 判定②：直近の秒数内での「立ち上がり」回数
             if (volPercent >= burstTh) {
               if (!wasAboveBurst) {
                 burstHits.push(now);
@@ -754,16 +831,33 @@
               triggerReason = `${burstWinInput.value}秒で${burstNeed}回`;
             }
 
-            // いずれかを満たし、クールダウン経過済みなら通知
+            // いずれかを満たし、クールダウン経過済みなら記録・配信・（ONならLINE通知）
             if (triggerReason && (now - lastNotified) >= cooldownMs) {
               lastNotified = now;
               aboveSince = null;
               burstHits = [];
               burstCountLabel.textContent = `直近回数: 0回`;
-              sendLineAlert(
-                `[${getTimeStr()}]\n音量${volPercent}％を検知しました（${triggerReason}）\n${SHORT_URL}`,
-                `音量${volPercent}% (${triggerReason})`
-              );
+
+              const timeStr = getTimeStr();
+              const label = `音量${volPercent}% (${triggerReason})`;
+
+              // 視聴側の「検知履歴」にも常に送る（LINEがOFFでも残る）
+              broadcastData({
+                type: 'alert',
+                time: timeStr,
+                label: label,
+                lineSent: lineNotifyEnabled
+              });
+
+              if (lineNotifyEnabled) {
+                sendLineAlert(
+                  `[${timeStr}]\n音量${volPercent}％を検知しました（${triggerReason}）\n${SHORT_URL}`,
+                  label,
+                  'LINE送信'
+                );
+              } else {
+                addHistory(historyEl, label, '記録のみ', '#aaa', timeStr);
+              }
             }
           }, 50);
         } catch (err) {
@@ -789,7 +883,7 @@
         toggleBtn.className = 'btn-start';
         volVal.textContent = '0';
 
-        if (SEND_START_STOP_NOTIFY) {
+        if (SEND_START_STOP_NOTIFY && lineNotifyEnabled) {
           sendLineAlert(`[${getTimeStr()}]\n停止しました`, '停止');
         }
       }
@@ -814,8 +908,11 @@
       if (currentCall) { currentCall.close(); currentCall = null; }
       if (listenerPeer) { listenerPeer.destroy(); listenerPeer = null; }
       if (dummyAudioCtx) { dummyAudioCtx.close(); dummyAudioCtx = null; }
+      if (playbackCtx) { playbackCtx.close(); playbackCtx = null; playbackGain = null; }
       remoteAudio.srcObject = null;
       listenVolVal.textContent = '0';
+      dataStatus.textContent = 'データ未接続';
+      dataStatus.style.color = '#888';
       listenStatus.textContent = statusText;
       listenStatus.classList.remove('listening', 'error');
       if (isError) listenStatus.classList.add('error');
@@ -823,7 +920,7 @@
       listenBtn.className = 'btn-test';
     }
 
-    // 視聴：ライブ音声＆音量データを受信
+    // 視聴：ライブ音声＆音量・履歴データを受信
     listenBtn.onclick = () => {
       if (currentCall || listenerPeer) {
         stopListening('待機中');
@@ -844,19 +941,7 @@
       listenerPeer = new Peer();
       listenerPeer.on('open', () => {
         try {
-          // 1. データ通信でモニター側の音量％としきい値を受け取る
-          listenerDataConn = listenerPeer.connect(PEER_PREFIX + room);
-          listenerDataConn.on('data', (data) => {
-            if (data && typeof data.v === 'number') {
-              listenVolVal.textContent = data.v;
-              if (typeof data.th === 'number') remoteTh = data.th;
-              if (typeof data.bth === 'number') remoteBurstTh = data.bth;
-              pushChartPoint(listenHistory, data.v, Date.now());
-              drawChart(listenChart, listenHistory, listenRangeMin, remoteTh, remoteBurstTh);
-            }
-          });
-
-          // 2. 音声通話でライブ音声を受け取る
+          // 1. まず音声通話（ライブ音声）を接続
           const silentStream = createSilentAudioStream();
           currentCall = listenerPeer.call(PEER_PREFIX + room, silentStream);
           if (!currentCall) {
@@ -864,9 +949,8 @@
             return;
           }
           currentCall.on('stream', (remoteStream) => {
-            remoteAudio.srcObject = remoteStream;
-            remoteAudio.play().catch(() => {});
-            listenStatus.textContent = '受信中（ライブ音声・グラフ連動）';
+            applyListenBoost(remoteStream);
+            listenStatus.textContent = '受信中（ライブ音声）';
             listenStatus.classList.add('listening');
             listenBtn.textContent = '視聴を停止する';
             listenBtn.className = 'btn-stop';
@@ -877,6 +961,39 @@
           currentCall.on('error', (err) => {
             stopListening('通話エラー: ' + (err.type || err.message), true);
           });
+
+          // 2. 少し遅らせてデータ通信（グラフ＆検知履歴）を接続
+          setTimeout(() => {
+            if (!listenerPeer || listenerPeer.destroyed) return;
+            dataStatus.textContent = 'データ接続中...';
+            listenerDataConn = listenerPeer.connect(PEER_PREFIX + room, { reliable: true });
+            listenerDataConn.on('open', () => {
+              dataStatus.textContent = 'データ連動OK';
+              dataStatus.style.color = '#81c784';
+            });
+            listenerDataConn.on('data', (data) => {
+              if (!data) return;
+              if (data.type === 'vol' || typeof data.v === 'number') {
+                listenVolVal.textContent = data.v;
+                if (typeof data.th === 'number') remoteTh = data.th;
+                if (typeof data.bth === 'number') remoteBurstTh = data.bth;
+                pushChartPoint(listenHistory, data.v, Date.now());
+                drawChart(listenChart, listenHistory, listenRangeMin, remoteTh, remoteBurstTh);
+              } else if (data.type === 'alert') {
+                addHistory(
+                  listenHistoryList,
+                  data.label,
+                  data.lineSent ? 'LINE済' : '記録のみ',
+                  data.lineSent ? '#4fc3f7' : '#aaa',
+                  data.time
+                );
+              }
+            });
+            listenerDataConn.on('close', () => {
+              dataStatus.textContent = 'データ切断';
+              dataStatus.style.color = '#ff8a80';
+            });
+          }, 500);
         } catch (e) {
           stopListening('音声準備エラー: ' + e.message, true);
         }
