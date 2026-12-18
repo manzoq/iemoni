@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>家A 音声モニター</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -25,17 +26,36 @@
       margin-bottom: 16px;
       box-shadow: 0 4px 12px rgba(0,0,0,0.4);
     }
-    h1 { font-size: 1.3rem; margin: 0 0 16px; text-align: center; }
+    h1 { font-size: 1.25rem; margin: 0 0 14px; text-align: center; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .tab {
+      flex: 1;
+      padding: 10px;
+      border: none;
+      border-radius: 10px;
+      background: #2c2c2c;
+      color: #aaa;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .tab.active { background: #2979ff; color: #fff; }
+    .hidden { display: none; }
     .status {
       text-align: center;
       font-weight: bold;
       padding: 8px;
       border-radius: 8px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
       background: #333;
       color: #aaa;
+      font-size: 0.9rem;
     }
     .status.active { background: #1b5e20; color: #81c784; }
+    .status.listening { background: #0d47a1; color: #90caf9; }
     .meter-wrap {
       width: 100%;
       height: 20px;
@@ -43,7 +63,7 @@
       border-radius: 10px;
       overflow: hidden;
       position: relative;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
     }
     .meter-bar {
       height: 100%;
@@ -53,66 +73,102 @@
     }
     .threshold-line {
       position: absolute;
-      top: 0;
-      bottom: 0;
-      width: 3px;
+      top: 0; bottom: 0; width: 3px;
       background: #fff;
       box-shadow: 0 0 4px #000;
     }
-    .meter-val { font-size: 0.85rem; color: #bbb; text-align: right; margin-bottom: 16px; }
+    .meter-val { font-size: 0.85rem; color: #bbb; text-align: right; margin-bottom: 14px; }
     button {
       width: 100%;
-      padding: 14px;
+      padding: 13px;
       border: none;
       border-radius: 12px;
       font-size: 1rem;
       font-weight: bold;
       cursor: pointer;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
     .btn-start { background: #00c853; color: #fff; }
     .btn-stop { background: #d50000; color: #fff; }
     .btn-test { background: #2979ff; color: #fff; font-size: 0.9rem; padding: 10px; }
-    label { display: flex; justify-content: space-between; font-size: 0.9rem; margin-top: 12px; }
+    .input-group { margin-bottom: 12px; }
+    .input-group label { display: block; font-size: 0.85rem; color: #bbb; margin-bottom: 4px; }
+    input[type="text"] {
+      width: 100%;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #444;
+      background: #2c2c2c;
+      color: #fff;
+      box-sizing: border-box;
+      font-size: 0.95rem;
+    }
+    label.range-label { display: flex; justify-content: space-between; font-size: 0.9rem; margin-top: 10px; }
     input[type="range"] { width: 100%; margin: 6px 0; }
-    .history { max-height: 180px; overflow-y: auto; font-size: 0.85rem; }
+    .history { max-height: 160px; overflow-y: auto; font-size: 0.85rem; }
     .history-item {
       padding: 8px 0;
       border-bottom: 1px solid #333;
       display: flex;
       justify-content: space-between;
     }
+    .note { font-size: 0.78rem; color: #888; line-height: 1.4; margin-top: 8px; }
   </style>
 </head>
 <body>
 
   <div class="card">
     <h1>🔊 家A 音声モニター</h1>
-    <div id="status" class="status">停止中</div>
 
-    <div class="meter-wrap">
-      <div id="meterBar" class="meter-bar"></div>
-      <div id="thresholdLine" class="threshold-line" style="left: 40%;"></div>
+    <div class="tabs">
+      <button id="tabMonitor" class="tab active">家A（送信・監視）</button>
+      <button id="tabListen" class="tab">家B（受信・視聴）</button>
     </div>
-    <div class="meter-val">現在の音量: <span id="volVal">0</span>%</div>
 
-    <button id="toggleBtn" class="btn-start">監視を開始する</button>
-    <button id="testBtn" class="btn-test">LINE通知テストを送る</button>
+    <div class="input-group">
+      <label>合言葉（ルームID・英数字推奨）</label>
+      <input type="text" id="roomId" placeholder="例: myhome-a-7890">
+    </div>
+
+    <!-- 家A：監視モード -->
+    <div id="monitorView">
+      <div id="status" class="status">停止中</div>
+
+      <div class="meter-wrap">
+        <div id="meterBar" class="meter-bar"></div>
+        <div id="thresholdLine" class="threshold-line" style="left: 40%;"></div>
+      </div>
+      <div class="meter-val">現在の音量: <span id="volVal">0</span>%</div>
+
+      <button id="toggleBtn" class="btn-start">監視を開始する</button>
+      <button id="testBtn" class="btn-test">LINE通知テストを送る</button>
+      <div class="note">※監視中は画面スリープを自動防止します。充電器に繋いで使うのがおすすめです。</div>
+    </div>
+
+    <!-- 家B：視聴モード -->
+    <div id="listenView" class="hidden">
+      <div id="listenStatus" class="status">待機中</div>
+      <button id="listenBtn" class="btn-test">ライブ音声を聞く</button>
+      <audio id="remoteAudio" autoplay playsinline controls style="width:100%; margin-top:10px;"></audio>
+      <div class="note">※家Aと同じ「合言葉」を入力してボタンを押すと、スマホAのマイク音声がリアルタイムで流れます。</div>
+    </div>
   </div>
 
-  <div class="card">
+  <!-- 検知オプション（家A用） -->
+  <div id="optionsCard" class="card">
     <h2 style="font-size:1rem; margin:0 0 8px;">検知オプション</h2>
-    <label>音量しきい値 <span id="thLabel">40%</span></label>
+    <label class="range-label">音量しきい値 <span id="thLabel">40%</span></label>
     <input type="range" id="threshold" min="5" max="95" value="40">
 
-    <label>継続時間（誤検知防止） <span id="durLabel">0.5秒</span></label>
+    <label class="range-label">継続時間（誤検知防止） <span id="durLabel">0.5秒</span></label>
     <input type="range" id="duration" min="0.1" max="3.0" step="0.1" value="0.5">
 
-    <label>再通知までの間隔 <span id="coolLabel">30秒</span></label>
+    <label class="range-label">再通知までの間隔 <span id="coolLabel">30秒</span></label>
     <input type="range" id="cooldown" min="5" max="300" step="5" value="30">
   </div>
 
-  <div class="card">
+  <!-- 履歴（家A用） -->
+  <div id="historyCard" class="card">
     <h2 style="font-size:1rem; margin:0 0 8px;">通知履歴</h2>
     <div id="history" class="history">
       <div style="color:#777; text-align:center;">まだ履歴はありません</div>
@@ -121,25 +177,50 @@
 
   <script>
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbz3XRsZGJUE_sHM7A-VmszTXjIwv4MrwWqYXCPxXI_vx4wTPowvhHf_CW4GmUFZcd4/exec';
+    const PEER_PREFIX = 'home-audio-alert-';
 
-    let isRunning = false;
-    let audioCtx, analyser, stream, intervalId;
-    let aboveSince = null;
-    let lastNotified = 0;
+    // URLパラメータと保存済み合言葉の復元
+    const params = new URLSearchParams(window.location.search);
+    const roomInput = document.getElementById('roomId');
+    roomInput.value = params.get('room') || localStorage.getItem('audio_room_id') || 'myhome-001';
+    roomInput.addEventListener('input', () => {
+      localStorage.setItem('audio_room_id', roomInput.value.trim());
+    });
 
-    const statusEl = document.getElementById('status');
-    const toggleBtn = document.getElementById('toggleBtn');
-    const testBtn = document.getElementById('testBtn');
-    const meterBar = document.getElementById('meterBar');
-    const thresholdLine = document.getElementById('thresholdLine');
-    const volVal = document.getElementById('volVal');
-    const historyEl = document.getElementById('history');
+    // タブ切り替え
+    const tabMonitor = document.getElementById('tabMonitor');
+    const tabListen = document.getElementById('tabListen');
+    const monitorView = document.getElementById('monitorView');
+    const listenView = document.getElementById('listenView');
+    const optionsCard = document.getElementById('optionsCard');
+    const historyCard = document.getElementById('historyCard');
 
+    function switchTab(mode) {
+      if (mode === 'listen') {
+        tabListen.classList.add('active');
+        tabMonitor.classList.remove('active');
+        listenView.classList.remove('hidden');
+        monitorView.classList.add('hidden');
+        optionsCard.classList.add('hidden');
+        historyCard.classList.add('hidden');
+      } else {
+        tabMonitor.classList.add('active');
+        tabListen.classList.remove('active');
+        monitorView.classList.remove('hidden');
+        listenView.classList.add('hidden');
+        optionsCard.classList.remove('hidden');
+        historyCard.classList.remove('hidden');
+      }
+    }
+    tabMonitor.onclick = () => switchTab('monitor');
+    tabListen.onclick = () => switchTab('listen');
+    if (params.get('mode') === 'listen') switchTab('listen');
+
+    // スライダー表示更新
     const thInput = document.getElementById('threshold');
     const durInput = document.getElementById('duration');
     const coolInput = document.getElementById('cooldown');
-
-    // スライダー表示更新
+    const thresholdLine = document.getElementById('thresholdLine');
     const updateLabels = () => {
       document.getElementById('thLabel').textContent = thInput.value + '%';
       thresholdLine.style.left = thInput.value + '%';
@@ -150,7 +231,28 @@
     durInput.oninput = updateLabels;
     coolInput.oninput = updateLabels;
 
-    // LINE通知送信（CORS回避のため text/plain で送信）
+    // 変数
+    let isRunning = false;
+    let audioCtx, analyser, stream, intervalId, wakeLock = null;
+    let hostPeer = null, listenerPeer = null, currentCall = null;
+    let aboveSince = null, lastNotified = 0;
+
+    const statusEl = document.getElementById('status');
+    const toggleBtn = document.getElementById('toggleBtn');
+    const testBtn = document.getElementById('testBtn');
+    const meterBar = document.getElementById('meterBar');
+    const volVal = document.getElementById('volVal');
+    const historyEl = document.getElementById('history');
+    const listenStatus = document.getElementById('listenStatus');
+    const listenBtn = document.getElementById('listenBtn');
+    const remoteAudio = document.getElementById('remoteAudio');
+
+    function getListenUrl() {
+      const base = window.location.origin + window.location.pathname;
+      const room = encodeURIComponent(roomInput.value.trim() || 'myhome-001');
+      return `${base}?mode=listen&room=${room}`;
+    }
+
     async function sendLineAlert(text, vol = null) {
       try {
         await fetch(GAS_URL, {
@@ -159,39 +261,48 @@
           headers: { 'Content-Type': 'text/plain' },
           body: JSON.stringify({ message: text })
         });
-        addHistory(text, vol);
+        addHistory(vol);
       } catch (e) {
-        console.error('送信エラー:', e);
-        alert('送信に失敗しました: ' + e.message);
+        alert('送信エラー: ' + e.message);
       }
     }
 
-    function addHistory(text, vol) {
+    function addHistory(vol) {
       if (historyEl.children[0] && historyEl.children[0].textContent.includes('まだ履歴')) {
         historyEl.innerHTML = '';
       }
-      const now = new Date();
-      const timeStr = now.toTimeString().slice(0, 8);
+      const timeStr = new Date().toTimeString().slice(0, 8);
       const item = document.createElement('div');
       item.className = 'history-item';
-      item.innerHTML = `<span>${timeStr} ${vol !== null ? `(最大 ${vol}%)` : 'テスト'}</span><span style="color:#4fc3f7;">送信済</span>`;
+      item.innerHTML = `<span>${timeStr} ${vol !== null ? `(音量 ${vol}%)` : 'テスト通知'}</span><span style="color:#4fc3f7;">送信済</span>`;
       historyEl.prepend(item);
     }
 
-    // テスト通知ボタン
     testBtn.onclick = async () => {
       testBtn.disabled = true;
       testBtn.textContent = '送信中...';
-      await sendLineAlert('【テスト】家Aモニターからの通知テストです！');
+      await sendLineAlert(`【テスト】家Aモニター通知テスト\nライブ視聴:\n${getListenUrl()}`);
       setTimeout(() => {
         testBtn.disabled = false;
         testBtn.textContent = 'LINE通知テストを送る';
       }, 1500);
     };
 
-    // 監視 ON / OFF
+    // 画面スリープ防止
+    async function requestWakeLock() {
+      if ('wakeLock' in navigator) {
+        try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+      }
+    }
+    function releaseWakeLock() {
+      if (wakeLock) { wakeLock.release(); wakeLock = null; }
+    }
+
+    // 家A：監視開始/停止
     toggleBtn.onclick = async () => {
       if (!isRunning) {
+        const room = roomInput.value.trim();
+        if (!room) { alert('合言葉を入力してください'); return; }
         try {
           stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -199,6 +310,20 @@
           analyser = audioCtx.createAnalyser();
           analyser.fftSize = 256;
           source.connect(analyser);
+
+          await requestWakeLock();
+
+          // PeerJSで家Bからの着信を待ち受ける
+          hostPeer = new Peer(PEER_PREFIX + room);
+          hostPeer.on('open', () => {
+            statusEl.textContent = '監視中（ライブ接続OK）';
+          });
+          hostPeer.on('call', (call) => {
+            call.answer(stream); // 家Bにマイク音声を返す
+          });
+          hostPeer.on('error', (err) => {
+            console.error('PeerJS error:', err);
+          });
 
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
           isRunning = true;
@@ -228,17 +353,22 @@
               if ((now - aboveSince) >= requiredMs && (now - lastNotified) >= cooldownMs) {
                 lastNotified = now;
                 aboveSince = null;
-                sendLineAlert(`【警告】大きな音を検知しました！\n時刻: ${new Date().toTimeString().slice(0,8)}\n音量: ${volPercent}%`, volPercent);
+                sendLineAlert(
+                  `【警告】大きな音を検知しました！\n時刻: ${new Date().toTimeString().slice(0,8)}\n音量: ${volPercent}%\nライブで聞く:\n${getListenUrl()}`,
+                  volPercent
+                );
               }
             } else {
               aboveSince = null;
             }
           }, 100);
         } catch (err) {
-          alert('マイクの起動に失敗しました。HTTPS環境か、マイク許可を確認してください。\n' + err);
+          alert('マイクの起動に失敗しました: ' + err);
         }
       } else {
         clearInterval(intervalId);
+        releaseWakeLock();
+        if (hostPeer) { hostPeer.destroy(); hostPeer = null; }
         if (stream) stream.getTracks().forEach(t => t.stop());
         if (audioCtx) audioCtx.close();
         isRunning = false;
@@ -249,6 +379,47 @@
         meterBar.style.width = '0%';
         volVal.textContent = '0';
       }
+    };
+
+    // 家B：ライブ音声を聞く
+    listenBtn.onclick = () => {
+      if (currentCall || listenerPeer) {
+        if (currentCall) currentCall.close();
+        if (listenerPeer) listenerPeer.destroy();
+        currentCall = null; listenerPeer = null;
+        remoteAudio.srcObject = null;
+        listenStatus.textContent = '待機中';
+        listenStatus.classList.remove('listening');
+        listenBtn.textContent = 'ライブ音声を聞く';
+        listenBtn.className = 'btn-test';
+        return;
+      }
+
+      const room = roomInput.value.trim();
+      if (!room) { alert('合言葉を入力してください'); return; }
+
+      listenStatus.textContent = '接続中...';
+      listenerPeer = new Peer();
+      listenerPeer.on('open', () => {
+        // 空のストリームを使って家Aを呼び出す
+        const emptyCanvas = document.createElement('canvas');
+        const dummyStream = emptyCanvas.captureStream();
+        currentCall = listenerPeer.call(PEER_PREFIX + room, dummyStream);
+        currentCall.on('stream', (remoteStream) => {
+          remoteAudio.srcObject = remoteStream;
+          remoteAudio.play().catch(() => {});
+          listenStatus.textContent = '受信中（ライブ音声）';
+          listenStatus.classList.add('listening');
+          listenBtn.textContent = '視聴を停止する';
+          listenBtn.className = 'btn-stop';
+        });
+        currentCall.on('error', () => {
+          listenStatus.textContent = '接続エラー（家Aが監視中か確認してください）';
+        });
+      });
+      listenerPeer.on('error', () => {
+        listenStatus.textContent = '接続できませんでした';
+      });
     };
   </script>
 </body>
