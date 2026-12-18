@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ v1.5</title>
+  <title>イエモニ v1.6</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -94,7 +94,47 @@
       justify-content: space-between;
       font-size: 0.85rem;
       color: #bbb;
+      margin-bottom: 10px;
+    }
+    .chart-wrap {
       margin-bottom: 14px;
+    }
+    .chart-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 0.78rem;
+      color: #aaa;
+    }
+    .range-btns {
+      display: flex;
+      gap: 4px;
+    }
+    .range-btn {
+      width: auto;
+      padding: 4px 8px;
+      margin: 0;
+      font-size: 0.72rem;
+      font-weight: bold;
+      border-radius: 6px;
+      background: #2c2c2c;
+      color: #aaa;
+      border: 1px solid #3a3a3a;
+      cursor: pointer;
+    }
+    .range-btn.active {
+      background: #2979ff;
+      color: #fff;
+      border-color: #2979ff;
+    }
+    canvas.vol-chart {
+      width: 100%;
+      height: 110px;
+      display: block;
+      background: #141414;
+      border-radius: 10px;
+      border: 1px solid #2e2e2e;
     }
     button {
       width: 100%;
@@ -143,7 +183,7 @@
 </head>
 <body>
 
-  <div class="ver-badge">イエモニ v1.5</div>
+  <div class="ver-badge">イエモニ v1.6</div>
 
   <div class="card">
     <h1>🔊 イエモニ</h1>
@@ -172,6 +212,18 @@
         <span>現在の音量: <span id="volVal">0</span>%</span>
       </div>
 
+      <div class="chart-wrap">
+        <div class="chart-header">
+          <span>音量推移グラフ</span>
+          <div class="range-btns" data-target="monitor">
+            <button type="button" class="range-btn" data-min="1">1分</button>
+            <button type="button" class="range-btn active" data-min="3">3分</button>
+            <button type="button" class="range-btn" data-min="5">5分</button>
+          </div>
+        </div>
+        <canvas id="monitorChart" class="vol-chart" width="360" height="110"></canvas>
+      </div>
+
       <button id="toggleBtn" class="btn-start">監視を開始する</button>
       <button id="testBtn" class="btn-test">通知テストを送る</button>
       <div class="note">※監視中は画面スリープを自動防止します。白線＝連続しきい値、黄線＝回数しきい値。</div>
@@ -188,9 +240,21 @@
         <span>受信音量: <span id="listenVolVal">0</span>%</span>
       </div>
 
+      <div class="chart-wrap">
+        <div class="chart-header">
+          <span>受信音量推移グラフ</span>
+          <div class="range-btns" data-target="listen">
+            <button type="button" class="range-btn" data-min="1">1分</button>
+            <button type="button" class="range-btn active" data-min="3">3分</button>
+            <button type="button" class="range-btn" data-min="5">5分</button>
+          </div>
+        </div>
+        <canvas id="listenChart" class="vol-chart" width="360" height="110"></canvas>
+      </div>
+
       <button id="listenBtn" class="btn-test">ライブ音声を聞く</button>
       <audio id="remoteAudio" autoplay playsinline controls style="width:100%; margin-top:10px;"></audio>
-      <div class="note">※モニターと同じ「合言葉」を入力してボタンを押すと、マイク音声と音量メーターがリアルタイムで動きます。</div>
+      <div class="note">※モニターと同じ「合言葉」を入力してボタンを押すと、マイク音声と音量グラフがリアルタイムで動きます。</div>
     </div>
   </div>
 
@@ -260,6 +324,7 @@
         monitorView.classList.add('hidden');
         optionsCard.classList.add('hidden');
         historyCard.classList.add('hidden');
+        drawChart(listenChart, listenHistory, listenRangeMin, false);
       } else {
         tabMonitor.classList.add('active');
         tabListen.classList.remove('active');
@@ -267,6 +332,7 @@
         listenView.classList.add('hidden');
         optionsCard.classList.remove('hidden');
         historyCard.classList.remove('hidden');
+        drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
       }
     }
     tabMonitor.onclick = () => switchTab('monitor');
@@ -298,6 +364,144 @@
     restore(burstCntInput, 'iemoni_burst_cnt');
     restore(coolInput, 'iemoni_cool');
 
+    // グラフ関連
+    const monitorChart = document.getElementById('monitorChart');
+    const listenChart = document.getElementById('listenChart');
+    const CHART_MAX_MS = 5 * 60 * 1000; // 最大5分保持
+    let monitorHistory = [];
+    let listenHistory = [];
+    let monitorRangeMin = 3;
+    let listenRangeMin = 3;
+    let lastMonitorPlot = 0;
+    let lastListenPlot = 0;
+
+    document.querySelectorAll('.range-btns').forEach(group => {
+      const target = group.dataset.target;
+      group.querySelectorAll('.range-btn').forEach(btn => {
+        btn.onclick = () => {
+          group.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          const min = Number(btn.dataset.min);
+          if (target === 'monitor') {
+            monitorRangeMin = min;
+            drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
+          } else {
+            listenRangeMin = min;
+            drawChart(listenChart, listenHistory, listenRangeMin, false);
+          }
+        };
+      });
+    });
+
+    function pushChartPoint(historyArr, vol, now) {
+      historyArr.push({ t: now, v: vol });
+      const cutoff = now - CHART_MAX_MS;
+      while (historyArr.length > 0 && historyArr[0].t < cutoff) {
+        historyArr.shift();
+      }
+    }
+
+    function drawChart(canvas, historyArr, rangeMin, showThresholds) {
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      const padLeft = 28;
+      const padRight = 8;
+      const padTop = 8;
+      const padBottom = 18;
+      const plotW = w - padLeft - padRight;
+      const plotH = h - padTop - padBottom;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // 背景グリッド（縦軸 0%, 50%, 100%）
+      ctx.font = '10px -apple-system, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      [0, 50, 100].forEach(pct => {
+        const y = padTop + plotH - (pct / 100) * plotH;
+        ctx.strokeStyle = '#262626';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(w - padRight, y);
+        ctx.stroke();
+        ctx.fillStyle = '#777';
+        ctx.fillText(pct + '%', padLeft - 4, y);
+      });
+
+      // 横軸ラベル
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = '#777';
+      ctx.fillText(`-${rangeMin}分`, padLeft, h - 3);
+      ctx.textAlign = 'right';
+      ctx.fillText('今', w - padRight, h - 3);
+
+      // 山なりグラフ（面＋線）
+      const now = Date.now();
+      const rangeMs = rangeMin * 60 * 1000;
+      const startTime = now - rangeMs;
+      const visible = historyArr.filter(p => p.t >= startTime);
+
+      if (visible.length >= 2) {
+        const grad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
+        grad.addColorStop(0, 'rgba(79, 195, 247, 0.55)');
+        grad.addColorStop(1, 'rgba(79, 195, 247, 0.05)');
+
+        ctx.beginPath();
+        visible.forEach((p, i) => {
+          const x = padLeft + ((p.t - startTime) / rangeMs) * plotW;
+          const y = padTop + plotH - (Math.min(100, p.v) / 100) * plotH;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+
+        const lastX = padLeft + ((visible[visible.length - 1].t - startTime) / rangeMs) * plotW;
+        const firstX = padLeft + ((visible[0].t - startTime) / rangeMs) * plotW;
+        ctx.lineTo(lastX, padTop + plotH);
+        ctx.lineTo(firstX, padTop + plotH);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.beginPath();
+        visible.forEach((p, i) => {
+          const x = padLeft + ((p.t - startTime) / rangeMs) * plotW;
+          const y = padTop + plotH - (Math.min(100, p.v) / 100) * plotH;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = '#4fc3f7';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+
+      // しきい値ライン（モニターのみ）
+      if (showThresholds) {
+        const thY = padTop + plotH - (Number(thInput.value) / 100) * plotH;
+        const bY = padTop + plotH - (Number(burstThInput.value) / 100) * plotH;
+
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1;
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.beginPath();
+        ctx.moveTo(padLeft, thY);
+        ctx.lineTo(w - padRight, thY);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(255, 235, 59, 0.75)';
+        ctx.beginPath();
+        ctx.moveTo(padLeft, bY);
+        ctx.lineTo(w - padRight, bY);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+    }
+
     let gainNode = null;
 
     const updateLabels = () => {
@@ -322,11 +526,13 @@
       if (gainNode) {
         gainNode.gain.value = Number(gainInput.value);
       }
+      drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
     };
     [gainInput, thInput, durInput, burstThInput, burstWinInput, burstCntInput, coolInput].forEach(el => {
       el.oninput = updateLabels;
     });
     updateLabels();
+    drawChart(listenChart, listenHistory, listenRangeMin, false);
 
     // 変数
     let isRunning = false;
@@ -474,6 +680,8 @@
           aboveSince = null;
           burstHits = [];
           wasAboveBurst = false;
+          monitorHistory = [];
+          lastMonitorPlot = 0;
 
           statusEl.textContent = '監視中...';
           statusEl.classList.add('active');
@@ -516,6 +724,13 @@
             const burstNeed = Number(burstCntInput.value);
             const cooldownMs = Number(coolInput.value) * 1000;
             const now = Date.now();
+
+            // グラフ更新（0.5秒ごと）
+            if (now - lastMonitorPlot >= 500) {
+              lastMonitorPlot = now;
+              pushChartPoint(monitorHistory, volPercent, now);
+              drawChart(monitorChart, monitorHistory, monitorRangeMin, true);
+            }
 
             // 判定②：直近の秒数内での「立ち上がり」回数をカウント
             if (volPercent >= burstTh) {
@@ -598,9 +813,11 @@
       return dest.stream;
     }
 
-    // 視聴側オーディオメーター開始
+    // 視聴側オーディオメーター＆グラフ開始
     function startRemoteMeter(remoteStream) {
       stopRemoteMeter();
+      listenHistory = [];
+      lastListenPlot = 0;
       try {
         remoteAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
         const source = remoteAudioCtx.createMediaStreamSource(remoteStream);
@@ -620,6 +837,13 @@
           const volPercent = Math.min(100, Math.round(boosted * 100));
           listenMeterBar.style.width = volPercent + '%';
           listenVolVal.textContent = volPercent;
+
+          const now = Date.now();
+          if (now - lastListenPlot >= 500) {
+            lastListenPlot = now;
+            pushChartPoint(listenHistory, volPercent, now);
+            drawChart(listenChart, listenHistory, listenRangeMin, false);
+          }
         }, 100);
       } catch (e) {
         console.error('視聴メーターエラー:', e);
