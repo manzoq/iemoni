@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>イエモニ v1.3</title>
+  <title>イエモニ v1.4</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -84,7 +84,18 @@
       background: #fff;
       box-shadow: 0 0 4px #000;
     }
-    .meter-val { font-size: 0.85rem; color: #bbb; text-align: right; margin-bottom: 14px; }
+    .threshold-line.sub {
+      width: 2px;
+      background: #ffeb3b;
+      opacity: 0.85;
+    }
+    .meter-val {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      color: #bbb;
+      margin-bottom: 14px;
+    }
     button {
       width: 100%;
       padding: 13px;
@@ -110,7 +121,15 @@
       box-sizing: border-box;
       font-size: 0.95rem;
     }
-    label.range-label { display: flex; justify-content: space-between; font-size: 0.9rem; margin-top: 10px; }
+    .section-title {
+      font-size: 0.88rem;
+      font-weight: bold;
+      color: #90caf9;
+      margin: 14px 0 4px;
+      padding-top: 10px;
+      border-top: 1px solid #333;
+    }
+    label.range-label { display: flex; justify-content: space-between; font-size: 0.88rem; margin-top: 8px; }
     input[type="range"] { width: 100%; margin: 6px 0; }
     .history { max-height: 160px; overflow-y: auto; font-size: 0.85rem; }
     .history-item {
@@ -124,7 +143,7 @@
 </head>
 <body>
 
-  <div class="ver-badge">イエモニ v1.3</div>
+  <div class="ver-badge">イエモニ v1.4</div>
 
   <div class="card">
     <h1>🔊 イエモニ</h1>
@@ -145,13 +164,17 @@
 
       <div class="meter-wrap">
         <div id="meterBar" class="meter-bar"></div>
-        <div id="thresholdLine" class="threshold-line" style="left: 40%;"></div>
+        <div id="burstLine" class="threshold-line sub" style="left: 20%;"></div>
+        <div id="thresholdLine" class="threshold-line" style="left: 25%;"></div>
       </div>
-      <div class="meter-val">現在の音量: <span id="volVal">0</span>%</div>
+      <div class="meter-val">
+        <span id="burstCountLabel" style="color:#ffeb3b;">直近回数: 0回</span>
+        <span>現在の音量: <span id="volVal">0</span>%</span>
+      </div>
 
       <button id="toggleBtn" class="btn-start">監視を開始する</button>
       <button id="testBtn" class="btn-test">通知テストを送る</button>
-      <div class="note">※監視中は画面スリープを自動防止します。通信が切れても自動で再接続します。</div>
+      <div class="note">※監視中は画面スリープを自動防止します。白線＝連続しきい値、黄線＝回数しきい値。</div>
     </div>
 
     <!-- 視聴（受信） -->
@@ -166,15 +189,27 @@
   <!-- 検知オプション（モニター用） -->
   <div id="optionsCard" class="card">
     <h2 style="font-size:1rem; margin:0 0 8px;">検知オプション</h2>
-    <label class="range-label">マイク感度（ブースト） <span id="gainLabel">10.0倍</span></label>
-    <input type="range" id="micGain" min="1.0" max="50.0" step="1.0" value="10.0">
+    <label class="range-label">マイク感度（ブースト） <span id="gainLabel">50.0倍</span></label>
+    <input type="range" id="micGain" min="1.0" max="100.0" step="1.0" value="50.0">
 
-    <label class="range-label">音量しきい値 <span id="thLabel">40%</span></label>
-    <input type="range" id="threshold" min="5" max="95" value="40">
+    <div class="section-title">判定① 連続で鳴ったら通知（白線）</div>
+    <label class="range-label">音量しきい値 <span id="thLabel">25%</span></label>
+    <input type="range" id="threshold" min="5" max="95" value="25">
 
-    <label class="range-label">継続時間（誤検知防止） <span id="durLabel">0.5秒</span></label>
-    <input type="range" id="duration" min="0.1" max="3.0" step="0.1" value="0.5">
+    <label class="range-label">継続時間 <span id="durLabel">1.0秒</span></label>
+    <input type="range" id="duration" min="0.1" max="3.0" step="0.1" value="1.0">
 
+    <div class="section-title">判定② 複数回鳴ったら通知（黄線）</div>
+    <label class="range-label">回数用しきい値 <span id="burstThLabel">20%</span></label>
+    <input type="range" id="burstTh" min="5" max="95" value="20">
+
+    <label class="range-label">判定する秒数（直近） <span id="burstWinLabel">5秒以内</span></label>
+    <input type="range" id="burstWin" min="2" max="15" step="1" value="5">
+
+    <label class="range-label">必要な回数 <span id="burstCntLabel">3回</span></label>
+    <input type="range" id="burstCnt" min="2" max="10" step="1" value="3">
+
+    <div class="section-title">共通設定</div>
     <label class="range-label">再通知までの間隔 <span id="coolLabel">30秒</span></label>
     <input type="range" id="cooldown" min="5" max="300" step="5" value="30">
   </div>
@@ -230,17 +265,30 @@
     tabListen.onclick = () => switchTab('listen');
     if (params.get('mode') === 'listen') switchTab('listen');
 
-    // スライダー復元・表示更新
+    // スライダー要素
     const gainInput = document.getElementById('micGain');
     const thInput = document.getElementById('threshold');
     const durInput = document.getElementById('duration');
+    const burstThInput = document.getElementById('burstTh');
+    const burstWinInput = document.getElementById('burstWin');
+    const burstCntInput = document.getElementById('burstCnt');
     const coolInput = document.getElementById('cooldown');
     const thresholdLine = document.getElementById('thresholdLine');
+    const burstLine = document.getElementById('burstLine');
+    const burstCountLabel = document.getElementById('burstCountLabel');
 
-    if (localStorage.getItem('iemoni_gain')) gainInput.value = localStorage.getItem('iemoni_gain');
-    if (localStorage.getItem('iemoni_th')) thInput.value = localStorage.getItem('iemoni_th');
-    if (localStorage.getItem('iemoni_dur')) durInput.value = localStorage.getItem('iemoni_dur');
-    if (localStorage.getItem('iemoni_cool')) coolInput.value = localStorage.getItem('iemoni_cool');
+    // 保存値の復元
+    const restore = (el, key) => {
+      const v = localStorage.getItem(key);
+      if (v !== null) el.value = v;
+    };
+    restore(gainInput, 'iemoni_gain');
+    restore(thInput, 'iemoni_th');
+    restore(durInput, 'iemoni_dur');
+    restore(burstThInput, 'iemoni_burst_th');
+    restore(burstWinInput, 'iemoni_burst_win');
+    restore(burstCntInput, 'iemoni_burst_cnt');
+    restore(coolInput, 'iemoni_cool');
 
     let gainNode = null;
 
@@ -248,22 +296,28 @@
       document.getElementById('gainLabel').textContent = Number(gainInput.value).toFixed(1) + '倍';
       document.getElementById('thLabel').textContent = thInput.value + '%';
       thresholdLine.style.left = thInput.value + '%';
-      document.getElementById('durLabel').textContent = durInput.value + '秒';
+      document.getElementById('durLabel').textContent = Number(durInput.value).toFixed(1) + '秒';
+      document.getElementById('burstThLabel').textContent = burstThInput.value + '%';
+      burstLine.style.left = burstThInput.value + '%';
+      document.getElementById('burstWinLabel').textContent = burstWinInput.value + '秒以内';
+      document.getElementById('burstCntLabel').textContent = burstCntInput.value + '回';
       document.getElementById('coolLabel').textContent = coolInput.value + '秒';
 
       localStorage.setItem('iemoni_gain', gainInput.value);
       localStorage.setItem('iemoni_th', thInput.value);
       localStorage.setItem('iemoni_dur', durInput.value);
+      localStorage.setItem('iemoni_burst_th', burstThInput.value);
+      localStorage.setItem('iemoni_burst_win', burstWinInput.value);
+      localStorage.setItem('iemoni_burst_cnt', burstCntInput.value);
       localStorage.setItem('iemoni_cool', coolInput.value);
 
       if (gainNode) {
         gainNode.gain.value = Number(gainInput.value);
       }
     };
-    gainInput.oninput = updateLabels;
-    thInput.oninput = updateLabels;
-    durInput.oninput = updateLabels;
-    coolInput.oninput = updateLabels;
+    [gainInput, thInput, durInput, burstThInput, burstWinInput, burstCntInput, coolInput].forEach(el => {
+      el.oninput = updateLabels;
+    });
     updateLabels();
 
     // 変数
@@ -272,6 +326,8 @@
     let hostPeer = null, listenerPeer = null, currentCall = null, dummyAudioCtx = null;
     let reconnectTimer = null;
     let aboveSince = null, lastNotified = 0;
+    let burstHits = [];
+    let wasAboveBurst = false;
 
     const statusEl = document.getElementById('status');
     const toggleBtn = document.getElementById('toggleBtn');
@@ -384,7 +440,6 @@
         const room = roomInput.value.trim();
         if (!room) { alert('合言葉を入力してください'); return; }
         try {
-          // 自動ゲイン調整はONに戻し、ノイズ抑制・エコーキャンセルのみOFF
           stream = await navigator.mediaDevices.getUserMedia({
             audio: {
               echoCancellation: false,
@@ -405,6 +460,10 @@
           await requestWakeLock();
 
           isRunning = true;
+          aboveSince = null;
+          burstHits = [];
+          wasAboveBurst = false;
+
           statusEl.textContent = '監視中...';
           statusEl.classList.add('active');
           toggleBtn.textContent = '監視を停止する';
@@ -434,7 +493,6 @@
               const diff = Math.abs(dataArray[i] - 128) / 128;
               if (diff > maxDiff) maxDiff = diff;
             }
-            // 平方根（sqrt）をかけて小さな音ほどメーターが大きく振れるようにする
             const boosted = Math.sqrt(Math.min(1, maxDiff));
             const volPercent = Math.min(100, Math.round(boosted * 100));
             meterBar.style.width = volPercent + '%';
@@ -442,21 +500,50 @@
 
             const threshold = Number(thInput.value);
             const requiredMs = Number(durInput.value) * 1000;
+            const burstTh = Number(burstThInput.value);
+            const burstWinMs = Number(burstWinInput.value) * 1000;
+            const burstNeed = Number(burstCntInput.value);
             const cooldownMs = Number(coolInput.value) * 1000;
             const now = Date.now();
 
+            // 判定②：直近の秒数内での「立ち上がり」回数をカウント
+            if (volPercent >= burstTh) {
+              if (!wasAboveBurst) {
+                burstHits.push(now);
+                wasAboveBurst = true;
+              }
+            } else {
+              wasAboveBurst = false;
+            }
+            burstHits = burstHits.filter(t => (now - t) <= burstWinMs);
+            burstCountLabel.textContent = `直近回数: ${burstHits.length}回`;
+
+            // 判定①：連続超過
+            let triggerReason = null;
             if (volPercent >= threshold) {
               if (!aboveSince) aboveSince = now;
-              if ((now - aboveSince) >= requiredMs && (now - lastNotified) >= cooldownMs) {
-                lastNotified = now;
-                aboveSince = null;
-                sendLineAlert(
-                  `[${getTimeStr()}]\n音量${volPercent}％を検知しました\n${SHORT_URL}`,
-                  `(音量 ${volPercent}%)`
-                );
+              if ((now - aboveSince) >= requiredMs) {
+                triggerReason = '連続';
               }
             } else {
               aboveSince = null;
+            }
+
+            // 判定②の達成チェック
+            if (!triggerReason && burstHits.length >= burstNeed) {
+              triggerReason = `${burstWinInput.value}秒で${burstNeed}回`;
+            }
+
+            // いずれかを満たし、クールダウン経過済みなら通知
+            if (triggerReason && (now - lastNotified) >= cooldownMs) {
+              lastNotified = now;
+              aboveSince = null;
+              burstHits = [];
+              burstCountLabel.textContent = `直近回数: 0回`;
+              sendLineAlert(
+                `[${getTimeStr()}]\n音量${volPercent}％を検知しました（${triggerReason}）\n${SHORT_URL}`,
+                `音量${volPercent}% (${triggerReason})`
+              );
             }
           }, 100);
         } catch (err) {
@@ -472,6 +559,8 @@
         if (stream) stream.getTracks().forEach(t => t.stop());
         if (audioCtx) audioCtx.close();
         gainNode = null;
+        burstHits = [];
+        burstCountLabel.textContent = '直近回数: 0回';
         statusEl.textContent = '停止中';
         statusEl.classList.remove('active', 'error');
         toggleBtn.textContent = '監視を開始する';
