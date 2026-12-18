@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>家A 音声モニター</title>
+  <title>イエモニ</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     body {
@@ -56,6 +56,7 @@
     }
     .status.active { background: #1b5e20; color: #81c784; }
     .status.listening { background: #0d47a1; color: #90caf9; }
+    .status.error { background: #4a1414; color: #ff8a80; }
     .meter-wrap {
       width: 100%;
       height: 20px;
@@ -118,7 +119,7 @@
 <body>
 
   <div class="card">
-    <h1>🔊 家A 音声モニター</h1>
+    <h1>🔊 イエモニ</h1>
 
     <div class="tabs">
       <button id="tabMonitor" class="tab active">家A（送信・監視）</button>
@@ -127,7 +128,7 @@
 
     <div class="input-group">
       <label>合言葉（ルームID・英数字推奨）</label>
-      <input type="text" id="roomId" placeholder="例: myhome-a-7890">
+      <input type="text" id="roomId" placeholder="合言葉を入力">
     </div>
 
     <!-- 家A：監視モード -->
@@ -141,7 +142,7 @@
       <div class="meter-val">現在の音量: <span id="volVal">0</span>%</div>
 
       <button id="toggleBtn" class="btn-start">監視を開始する</button>
-      <button id="testBtn" class="btn-test">LINE通知テストを送る</button>
+      <button id="testBtn" class="btn-test">通知テストを送る</button>
       <div class="note">※監視中は画面スリープを自動防止します。充電器に繋いで使うのがおすすめです。</div>
     </div>
 
@@ -177,14 +178,16 @@
 
   <script>
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbz3XRsZGJUE_sHM7A-VmszTXjIwv4MrwWqYXCPxXI_vx4wTPowvhHf_CW4GmUFZcd4/exec';
-    const PEER_PREFIX = 'home-audio-alert-';
+    const PEER_PREFIX = 'iemoni-room-';
+    const SHORT_URL = 'https://x.gd/qkNMx';
+    const SEND_START_STOP_NOTIFY = false; // 開始・停止通知をオンにする場合は true に変更
 
-    // URLパラメータと保存済み合言葉の復元
+    // URLパラメータと保存済み合言葉の復元（デフォルト空欄）
     const params = new URLSearchParams(window.location.search);
     const roomInput = document.getElementById('roomId');
-    roomInput.value = params.get('room') || localStorage.getItem('audio_room_id') || 'myhome-001';
+    roomInput.value = params.get('room') || localStorage.getItem('iemoni_room_id') || '';
     roomInput.addEventListener('input', () => {
-      localStorage.setItem('audio_room_id', roomInput.value.trim());
+      localStorage.setItem('iemoni_room_id', roomInput.value.trim());
     });
 
     // タブ切り替え
@@ -234,7 +237,7 @@
     // 変数
     let isRunning = false;
     let audioCtx, analyser, stream, intervalId, wakeLock = null;
-    let hostPeer = null, listenerPeer = null, currentCall = null;
+    let hostPeer = null, listenerPeer = null, currentCall = null, dummyAudioCtx = null;
     let aboveSince = null, lastNotified = 0;
 
     const statusEl = document.getElementById('status');
@@ -247,13 +250,11 @@
     const listenBtn = document.getElementById('listenBtn');
     const remoteAudio = document.getElementById('remoteAudio');
 
-    function getListenUrl() {
-      const base = window.location.origin + window.location.pathname;
-      const room = encodeURIComponent(roomInput.value.trim() || 'myhome-001');
-      return `${base}?mode=listen&room=${room}`;
+    function getTimeStr() {
+      return new Date().toTimeString().slice(0, 8);
     }
 
-    async function sendLineAlert(text, vol = null) {
+    async function sendLineAlert(text, label = null) {
       try {
         await fetch(GAS_URL, {
           method: 'POST',
@@ -261,30 +262,30 @@
           headers: { 'Content-Type': 'text/plain' },
           body: JSON.stringify({ message: text })
         });
-        addHistory(vol);
+        if (label !== null) addHistory(label);
       } catch (e) {
         alert('送信エラー: ' + e.message);
       }
     }
 
-    function addHistory(vol) {
+    function addHistory(label) {
       if (historyEl.children[0] && historyEl.children[0].textContent.includes('まだ履歴')) {
         historyEl.innerHTML = '';
       }
-      const timeStr = new Date().toTimeString().slice(0, 8);
       const item = document.createElement('div');
       item.className = 'history-item';
-      item.innerHTML = `<span>${timeStr} ${vol !== null ? `(音量 ${vol}%)` : 'テスト通知'}</span><span style="color:#4fc3f7;">送信済</span>`;
+      item.innerHTML = `<span>${getTimeStr()} ${label}</span><span style="color:#4fc3f7;">送信済</span>`;
       historyEl.prepend(item);
     }
 
+    // テスト通知
     testBtn.onclick = async () => {
       testBtn.disabled = true;
       testBtn.textContent = '送信中...';
-      await sendLineAlert(`【テスト】家Aモニター通知テスト\nライブ視聴:\n${getListenUrl()}`);
+      await sendLineAlert('通知テスト', '通知テスト');
       setTimeout(() => {
         testBtn.disabled = false;
-        testBtn.textContent = 'LINE通知テストを送る';
+        testBtn.textContent = '通知テストを送る';
       }, 1500);
     };
 
@@ -317,12 +318,14 @@
           hostPeer = new Peer(PEER_PREFIX + room);
           hostPeer.on('open', () => {
             statusEl.textContent = '監視中（ライブ接続OK）';
+            statusEl.classList.remove('error');
           });
           hostPeer.on('call', (call) => {
-            call.answer(stream); // 家Bにマイク音声を返す
+            call.answer(stream);
           });
           hostPeer.on('error', (err) => {
-            console.error('PeerJS error:', err);
+            statusEl.textContent = 'Peerエラー: ' + err.type;
+            statusEl.classList.add('error');
           });
 
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
@@ -331,6 +334,10 @@
           statusEl.classList.add('active');
           toggleBtn.textContent = '監視を停止する';
           toggleBtn.className = 'btn-stop';
+
+          if (SEND_START_STOP_NOTIFY) {
+            sendLineAlert(`[${getTimeStr()}]\n開始しました`, '開始');
+          }
 
           intervalId = setInterval(() => {
             analyser.getByteTimeDomainData(dataArray);
@@ -354,8 +361,8 @@
                 lastNotified = now;
                 aboveSince = null;
                 sendLineAlert(
-                  `【警告】大きな音を検知しました！\n時刻: ${new Date().toTimeString().slice(0,8)}\n音量: ${volPercent}%\nライブで聞く:\n${getListenUrl()}`,
-                  volPercent
+                  `[${getTimeStr()}]\n音量${volPercent}％を検知しました\n${SHORT_URL}`,
+                  `(音量 ${volPercent}%)`
                 );
               }
             } else {
@@ -373,25 +380,48 @@
         if (audioCtx) audioCtx.close();
         isRunning = false;
         statusEl.textContent = '停止中';
-        statusEl.classList.remove('active');
+        statusEl.classList.remove('active', 'error');
         toggleBtn.textContent = '監視を開始する';
         toggleBtn.className = 'btn-start';
         meterBar.style.width = '0%';
         volVal.textContent = '0';
+
+        if (SEND_START_STOP_NOTIFY) {
+          sendLineAlert(`[${getTimeStr()}]\n停止しました`, '停止');
+        }
       }
     };
+
+    // 無音の音声ストリームを作成（Safari/Chrome互換）
+    function createSilentAudioStream() {
+      dummyAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const dest = dummyAudioCtx.createMediaStreamDestination();
+      const osc = dummyAudioCtx.createOscillator();
+      const gain = dummyAudioCtx.createGain();
+      gain.gain.value = 0; // 無音
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start();
+      return dest.stream;
+    }
+
+    // 視聴停止処理
+    function stopListening(statusText = '待機中', isError = false) {
+      if (currentCall) { currentCall.close(); currentCall = null; }
+      if (listenerPeer) { listenerPeer.destroy(); listenerPeer = null; }
+      if (dummyAudioCtx) { dummyAudioCtx.close(); dummyAudioCtx = null; }
+      remoteAudio.srcObject = null;
+      listenStatus.textContent = statusText;
+      listenStatus.classList.remove('listening', 'error');
+      if (isError) listenStatus.classList.add('error');
+      listenBtn.textContent = 'ライブ音声を聞く';
+      listenBtn.className = 'btn-test';
+    }
 
     // 家B：ライブ音声を聞く
     listenBtn.onclick = () => {
       if (currentCall || listenerPeer) {
-        if (currentCall) currentCall.close();
-        if (listenerPeer) listenerPeer.destroy();
-        currentCall = null; listenerPeer = null;
-        remoteAudio.srcObject = null;
-        listenStatus.textContent = '待機中';
-        listenStatus.classList.remove('listening');
-        listenBtn.textContent = 'ライブ音声を聞く';
-        listenBtn.className = 'btn-test';
+        stopListening('待機中');
         return;
       }
 
@@ -399,26 +429,43 @@
       if (!room) { alert('合言葉を入力してください'); return; }
 
       listenStatus.textContent = '接続中...';
+      listenStatus.classList.remove('error', 'listening');
+      listenBtn.textContent = '接続をキャンセル';
+      listenBtn.className = 'btn-stop';
+
       listenerPeer = new Peer();
       listenerPeer.on('open', () => {
-        // 空のストリームを使って家Aを呼び出す
-        const emptyCanvas = document.createElement('canvas');
-        const dummyStream = emptyCanvas.captureStream();
-        currentCall = listenerPeer.call(PEER_PREFIX + room, dummyStream);
-        currentCall.on('stream', (remoteStream) => {
-          remoteAudio.srcObject = remoteStream;
-          remoteAudio.play().catch(() => {});
-          listenStatus.textContent = '受信中（ライブ音声）';
-          listenStatus.classList.add('listening');
-          listenBtn.textContent = '視聴を停止する';
-          listenBtn.className = 'btn-stop';
-        });
-        currentCall.on('error', () => {
-          listenStatus.textContent = '接続エラー（家Aが監視中か確認してください）';
-        });
+        try {
+          const silentStream = createSilentAudioStream();
+          currentCall = listenerPeer.call(PEER_PREFIX + room, silentStream);
+          if (!currentCall) {
+            stopListening('呼び出しに失敗しました', true);
+            return;
+          }
+          currentCall.on('stream', (remoteStream) => {
+            remoteAudio.srcObject = remoteStream;
+            remoteAudio.play().catch(() => {});
+            listenStatus.textContent = '受信中（ライブ音声）';
+            listenStatus.classList.add('listening');
+            listenBtn.textContent = '視聴を停止する';
+            listenBtn.className = 'btn-stop';
+          });
+          currentCall.on('close', () => {
+            stopListening('接続が切断されました');
+          });
+          currentCall.on('error', (err) => {
+            stopListening('通話エラー: ' + (err.type || err.message), true);
+          });
+        } catch (e) {
+          stopListening('音声準備エラー: ' + e.message, true);
+        }
       });
-      listenerPeer.on('error', () => {
-        listenStatus.textContent = '接続できませんでした';
+      listenerPeer.on('error', (err) => {
+        if (err.type === 'peer-unavailable') {
+          stopListening('家Aが見つかりません（監視中＆合言葉を確認）', true);
+        } else {
+          stopListening('接続エラー: ' + err.type, true);
+        }
       });
     };
   </script>
